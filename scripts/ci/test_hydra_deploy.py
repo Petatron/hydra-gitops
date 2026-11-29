@@ -291,6 +291,25 @@ class EvaluateTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
 
+    def test_plan_only_changes_are_reported_not_blocked(self):
+        # hydra-mgmt is never applied: its pending changes need no PR behind
+        # them, and must not fail the run (a pin bump changes its render).
+        mgmt = WL0.replace("hydra-wl0", "hydra-mgmt")
+        find, calls = self.finder(hd.Blocked("no plan recorded for an old PR"))
+        action, reason = hd.evaluate("hydra-mgmt", mgmt, plan(PLAN_CHANGES, yaml_text=mgmt), find)
+        self.assertEqual(action, "planonly")
+        self.assertIn("apply by hand after an etcd backup", reason)
+        self.assertNotIn(action, hd.FAILED)
+        self.assertEqual(calls, [])  # no PR lookup
+        action, reason = hd.evaluate("hydra-mgmt", mgmt, plan("! refused x\n" + PLAN_CHANGES, yaml_text=mgmt), find)
+        self.assertEqual(action, "planonly")
+        self.assertIn("refusal", reason)
+        # Errors and identity problems still fail, plan-only or not.
+        self.assertEqual(hd.evaluate("hydra-mgmt", mgmt, plan("", exit_code=1), find)[0], "error")
+        self.assertEqual(hd.evaluate("hydra-mgmt", WL0, None, find)[0], "blocked")
+        self.assertEqual(hd.evaluate("hydra-mgmt", mgmt, plan(PLAN_NONE, yaml_text=mgmt), find)[0], "nochange")
+
+
 class CommentTests(unittest.TestCase):
     def test_fence_survives_backticks(self):
         body = hd.fence("a ```` b")

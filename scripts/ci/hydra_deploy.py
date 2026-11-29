@@ -17,7 +17,11 @@ apply  (push to main)
        Stateless: every run evaluates every cluster as main's tip has it, so
        a run GitHub dropped while it waited, or a merge that started no run,
        loses nothing. A cluster whose plan shows no changes is left alone.
-       For a cluster with changes, finds the merged PR behind the last change
+       A plan-only cluster with changes (PLAN_ONLY: hydra-mgmt, applied by
+       hand after an etcd backup; an admission policy also keeps CI from
+       writing to it, see ci/hydra-mgmt-access.yaml) is reported as
+       `planonly`, a warning that never fails the run, whatever made the
+       changes. For any other cluster with changes, finds the merged PR behind the last change
        to its hydra.yaml and applies only if all of these hold:
          - the PR's plan artifact came from this workflow on
            pull_request_target, before the PR was merged (a comment, a branch
@@ -30,9 +34,6 @@ apply  (push to main)
          - planning main again gives the same plan (anything else is drift,
            or another change in between);
          - the plan has no refusal (`!` lines);
-         - the cluster is not plan-only (PLAN_ONLY: hydra-mgmt, which is
-           applied by hand after an etcd backup; an admission policy also
-           keeps CI from writing to it, see ci/hydra-mgmt-access.yaml).
          - the plan was never applied before: each apply first marks the PR's
            head with the status hydra/apply/<cluster>, set by this workflow's
            token, and a marked plan is never applied again automatically. So a
@@ -255,7 +256,9 @@ def evaluate(name, text, now, find_reviewed):
     now is the plan of text made just now, or None when text fails the
     identity check (it is not planned then). find_reviewed() returns the
     reviewed plan of the PR behind the last change, or raises Blocked; it is
-    called only when there is something to apply.
+    called only when there is something to apply. A plan-only cluster is never
+    applied, so its pending changes are reported, not checked against a PR: they
+    wait for a person, and never fail the run.
     """
     problem = identity_problem(name, text)
     if problem:
@@ -264,6 +267,10 @@ def evaluate(name, text, now, find_reviewed):
         return "error", "planning main failed"
     if now["status"] == "nochange":
         return "nochange", "no changes: the live cluster matches hydra.yaml"
+    if name in PLAN_ONLY:
+        refused = " (its plan has a refusal, `!`)" if now["status"] == "refused" else ""
+        return "planonly", (f"plan-only cluster with changes pending{refused}: "
+                            "apply by hand after an etcd backup")
     try:
         reviewed = find_reviewed()
     except Blocked as e:
@@ -589,8 +596,8 @@ def apply_one(a, repo, name, tip, before, work, plans_cache):
                        "applied" if ok else "apply failed; see the run", ctx)
             action, reason = ("applied", "the reviewed plan") if ok else ("failed", "hydra cluster apply failed; see the run")
     pr = found.get("pr")
-    if pr is None and fresh and action == "nochange":
-        pr = pr_for(repo, commit, tip, True)  # tell the merged PR it needed nothing
+    if pr is None and fresh and action in ("nochange", "planonly"):
+        pr = pr_for(repo, commit, tip, True)  # tell the merged PR what it needs, if anything
     return action, reason, pr, fresh
 
 

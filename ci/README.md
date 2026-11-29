@@ -56,6 +56,10 @@ What it never does:
 **hydra-mgmt is plan-only.** It is the cluster the workflow acts through, and its changes go after
 an etcd backup, which CI cannot take. Its PRs get a plan. After merging, take the backup, then run
 `hydra cluster apply` by hand. The admission policy below makes this a rule, not a convention.
+On merge, and on every later run until it is applied, a hydra-mgmt with pending changes is reported
+as `planonly` (a warning, not a failure), whatever PR made them: a merged `hydra.yaml` change, or a
+hydra pin bump that renders it differently. A plan error or an invalid `hydra.yaml` still fails the
+run.
 
 ## What the identity can do
 
