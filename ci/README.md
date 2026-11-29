@@ -124,17 +124,28 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
    `.github/workflows/lab-connectivity.yaml` re-checks this without credentials.
 2. **The identity, its policy and its kubeconfig.** `ci/hydra-mgmt-access.yaml` is rendered by
    `hydra ci render` from every `clusters/*/hydra.yaml`, and validation fails when the committed
-   copy differs from a fresh render. A person applies it, since it is a new credential. Use
-   `hydra ci init` with the pinned hydra (setup is not a CI step), from the merged `main`:
+   copy differs from a fresh render (its error prints the exact command). A person applies it,
+   since it is a new credential, with `hydra ci init` and the pinned hydra. Setup is not a CI step;
+   run it from the merged `main`. Both commands take every cluster's file, built the same way, so
+   `init` applies exactly what is committed. `init` renders from its `-f` flags and never reads
+   the committed file:
 
    ```bash
-   hydra ci init --management clusters/hydra-mgmt/hydra.yaml \
-     -f clusters/hydra-mgmt/hydra.yaml -f clusters/hydra-wl0/hydra.yaml \
+   F=(); for f in clusters/*/hydra.yaml; do F+=(-f "$f"); done   # bash or zsh
+   hydra ci render --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" -o ci/hydra-mgmt-access.yaml
+   hydra ci init --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" \
      --management-kubeconfig <management admin kubeconfig> [--bastion <user@host>] \
      --repo Petatron/hydra-gitops --env lab-deploy --secret LAB_MGMT_KUBECONFIG
    ```
 
-   It does the following, stopping at the first failure:
+   `render` changes nothing when the committed file is current; `git diff` should show nothing
+   before you run `init`.
+
+   **The first `init` against objects applied earlier with `kubectl apply`** (hydra-mgmt's, before
+   PET-104) needs `--force-conflicts` added to that `init` line. `kubectl` owns fields of the
+   policy, and without the flag `init` refuses and names it. Later runs do not need it.
+
+   `init` does the following, stopping at the first failure:
    - checks that the environment exists and has a branch policy;
    - checks that the kubeconfig reaches hydra-mgmt itself;
    - lists the objects and asks before applying them, policy first;
@@ -143,8 +154,7 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
      to disk.
 
    The kubeconfig's server is hydra-mgmt's `controlPlaneEndpoint`, the address the runner reaches
-   through the route. The first run against objects applied earlier with `kubectl apply` needs
-   `--force-conflicts`.
+   through the route.
 3. **Read what it printed.** That covers the network path and the proving PR (step 5), and any
    `hydra-ci` Role left in a namespace no cluster uses any more.
 4. **Check the identity's rights** (as an admin, read-only):
@@ -184,7 +194,7 @@ does not review it:
 | Two PRs for **one cluster** merged close together | The cluster is checked against the newer PR's plan. If that plan predates the first apply, it no longer matches and the cluster is blocked. Open a follow-up PR, or apply by hand |
 | An apply **failed** | The run has hydra's output. Fix the cause, then apply by hand or open a follow-up PR. A plan is attempted at most once (`hydra/apply/<cluster>` on the PR's head), so re-running the run does not retry it; that is intended. Applying by hand is always safe to repeat |
 | A change was **rolled back by hand** | Later runs block the cluster instead of re-applying the old PR's plan: it was applied once already. Merge a revert to make `main` match, or apply by hand |
-| **Add a cluster** | In one PR, add `clusters/<name>/hydra.yaml` and re-render `ci/hydra-mgmt-access.yaml` (`hydra ci render`, command in setup step 2; validation fails until you do). The PR touches `ci/`, so merging it applies nothing. Then run `hydra ci init` (setup step 2) to apply the new Secret names, and open a follow-up PR, or apply by hand, to deploy the cluster |
+| **Add a cluster** | In one PR, add `clusters/<name>/hydra.yaml` and re-render `ci/hydra-mgmt-access.yaml` with setup step 2's `render` line. Its `-f` list is built from every `clusters/*/hydra.yaml`, so the new file is included; validation fails until you do, and prints the command. The PR touches `ci/`, so merging it applies nothing. After merging, run setup step 2's `init` line from `main` (same `-f` set) to apply the new Secret names. Then open a follow-up PR, or apply by hand, to deploy the cluster |
 | **Move hydra-mgmt's control-plane address** | The policy's protected address comes from `clusters/hydra-mgmt/hydra.yaml`. Re-render `ci/hydra-mgmt-access.yaml` in the same PR (validation fails until you do), and run `hydra ci init` when hydra-mgmt is applied. Until then, a workload cluster could claim the new address |
 | A **machinery** PR merged while `hydra.yaml` PRs were open | Their plans are no longer applied (they were made by the old code). Push to each, or close and reopen it, to plan again |
 | A PR changes a **workload** cluster's **Cilium** (hydra-wl0: `ciliumVersion` or its values) | **Merge as usual, then verify by hand.** This is the standing procedure (PET-105), not a stopgap: the runner reaches only the management API, never a workload cluster's. Since hydra v0.7.0 (PET-103), an apply that changes the CNI waits for Cilium's agents and operator to roll out, read through the workload cluster's own API. So the merge's CI apply **does apply the change**, and then fails with `cannot verify the CNI's rollout`; that failure is expected. It comes once the cluster is Available and Cluster API Add-on Provider Helm reports the release applied, and the workload API has stayed unreadable for two more minutes. It also sets `hydra.io/cni-rollout-pending` on the cluster's Cilium HelmChartProxy, on the management cluster. **While that annotation is there, every later apply of that cluster fails the same way, CI or not, even one that does not touch Cilium.** Then, from a host that routes to that cluster's API (not through `--bastion`, whose tunnel reaches only the management API), run `hydra cluster apply -f clusters/<cluster>/hydra.yaml --management-kubeconfig <management kubeconfig>` with the pinned hydra. It waits for the rollout, and removes the annotation once it sees the rollout complete; `hydra cluster status` from there shows progress. Only if the rollout was checked another way, remove the annotation by hand on the management cluster: `kubectl --kubeconfig <management kubeconfig> -n default annotate helmchartproxy <cluster>-cilium hydra.io/cni-rollout-pending-`. **A hydra pin bump can start this too:** when the new hydra renders different Cilium values (hydra#38 adds `rollOutCiliumPods`), the first apply of each cluster after the bump changes the CNI, even with no `hydra.yaml` change. An apply that does not change the CNI, of a cluster with no annotation, reports "CNI ready (rollout unverified)" and succeeds |

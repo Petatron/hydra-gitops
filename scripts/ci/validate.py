@@ -332,12 +332,22 @@ def hydra_validate(path, documents, label):
     print(f"{label}: hydra ClusterConfig renders")
 
 
-def ci_access_validate(root):
-    """Check ci/hydra-mgmt-access.yaml equals `hydra ci render` of the clusters."""
-    management = root / CI_MANAGEMENT
-    if not management.exists():
+def ci_access_validate(root, paths):
+    """Check ci/hydra-mgmt-access.yaml equals `hydra ci render` of the clusters.
+
+    `paths` is _validate's file set (git-listed, symlinks already refused), so
+    this check reads exactly the hydra.yaml files the rest of validation does.
+    """
+    rel = {p.relative_to(root) for p in paths if p.exists()}
+    clusters = sorted(p for p in rel if len(p.parts) == 3 and p.parts[0] == "clusters" and p.name == "hydra.yaml")
+    has_management, has_access = Path(CI_MANAGEMENT) in rel, Path(CI_ACCESS) in rel
+    if not has_management:
+        if has_access:
+            # The access file can no longer be regenerated, so nothing would
+            # keep it in step with the clusters; refuse rather than skip.
+            raise Invalid(f"{CI_ACCESS}: present, but {CI_MANAGEMENT} is not; the access is rendered from it. "
+                          f"Restore it, or remove {CI_ACCESS} too")
         return  # no management cluster described here: nothing to render
-    clusters = sorted(p.relative_to(root) for p in root.glob("clusters/*/hydra.yaml"))
     command = ["hydra", "ci", "render", "--management", CI_MANAGEMENT]
     for cluster in clusters:
         command += ["-f", str(cluster)]
@@ -350,7 +360,7 @@ def ci_access_validate(root):
     if result.returncode:
         raise Invalid(f"{CI_ACCESS}: hydra ci render failed\n{result.stderr}")
     access = root / CI_ACCESS
-    if not access.exists() or access.read_text() != result.stdout:
+    if not has_access or access.read_text() != result.stdout:
         raise Invalid(f"{CI_ACCESS}: differs from a fresh render. Regenerate it with\n  {shown}\n"
                       "review the diff, and apply it to the management cluster by hand (ci/README.md)")
     print(f"{CI_ACCESS}: matches hydra ci render of {len(clusters)} clusters")
@@ -398,7 +408,7 @@ def _validate(root, cache):
         for document in parse(result.stdout, label):
             inspect_document(document, root, label, resources, directory.relative_to(root))
         schema_validate(resources, label, cache)
-    ci_access_validate(root)
+    ci_access_validate(root, paths)
     print(f"GitOps validation passed; built {len(builds)} Kustomize directories.")
 
 

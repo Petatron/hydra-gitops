@@ -168,6 +168,21 @@ class ValidationTests(unittest.TestCase):
         self.write("clusters/c/hydra.yaml", self.hydra_config(cni="external"))
         self.run_validation("differs from a fresh render")
 
+    def test_ci_access_without_its_management_cluster_is_refused(self):
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access())
+        (self.root / "clusters/hydra-mgmt/hydra.yaml").unlink()
+        self.run_validation("present, but clusters/hydra-mgmt/hydra.yaml is not")
+
+    def test_ignored_cluster_files_are_not_rendered(self):
+        # A gitignored scratch hydra.yaml is outside validation's file set, so
+        # the access check must not render it either.
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access())
+        self.write(".gitignore", "clusters/scratch/\n")
+        self.write("clusters/scratch/hydra.yaml", self.hydra_config(cni="external"))
+        self.run_validation()
+
     def test_missing_ci_access_is_refused(self):
         self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
         self.run_validation("differs from a fresh render")
