@@ -12,6 +12,9 @@
 # needed --adopt-cni, since the cluster was already running. Never set
 # cni: external here: dropping the Cluster's CNI label uninstalls Cilium, and
 # hydra refuses it.
+# A Cilium change (ciliumVersion, or new values from a newer hydra) is applied
+# by CI on merge and then verified by hand from a host that reaches this
+# cluster's API; ci/README.md says how (PET-105).
 #
 # Outside this file, deliberately:
 # - hycluster-worker-0, the hypervisor host joined to this cluster as a worker
