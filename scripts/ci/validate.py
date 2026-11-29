@@ -22,6 +22,13 @@ HYDRA_CLUSTER_CONFIG = ("hydra.io/v1alpha1", "ClusterConfig")
 IN_CLUSTER_SERVER = "https://kubernetes.default.svc"
 IN_CLUSTER_NAME = "in-cluster"
 TOOL_TIMEOUT = 300
+# The CI deploy's access on the management cluster (PET-104) is rendered by
+# `hydra ci render` from every clusters/*/hydra.yaml, the management cluster's
+# included; the committed copy must equal a fresh render. A person applies it
+# (`hydra ci init`), so a stale copy would leave a new cluster's Secrets out of
+# CI's reach, or keep a removed one's in it.
+CI_MANAGEMENT = "clusters/hydra-mgmt/hydra.yaml"
+CI_ACCESS = "ci/hydra-mgmt-access.yaml"
 SHARED_PATHS = (Path("infrastructure/storage"),)
 SELF_REPOSITORY = re.compile(
     r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
@@ -325,6 +332,30 @@ def hydra_validate(path, documents, label):
     print(f"{label}: hydra ClusterConfig renders")
 
 
+def ci_access_validate(root):
+    """Check ci/hydra-mgmt-access.yaml equals `hydra ci render` of the clusters."""
+    management = root / CI_MANAGEMENT
+    if not management.exists():
+        return  # no management cluster described here: nothing to render
+    clusters = sorted(p.relative_to(root) for p in root.glob("clusters/*/hydra.yaml"))
+    command = ["hydra", "ci", "render", "--management", CI_MANAGEMENT]
+    for cluster in clusters:
+        command += ["-f", str(cluster)]
+    shown = " ".join(command) + f" -o {CI_ACCESS}"
+    try:
+        result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False,
+                                timeout=TOOL_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        raise Invalid(f"{CI_ACCESS}: hydra ci render timed out after {TOOL_TIMEOUT}s") from error
+    if result.returncode:
+        raise Invalid(f"{CI_ACCESS}: hydra ci render failed\n{result.stderr}")
+    access = root / CI_ACCESS
+    if not access.exists() or access.read_text() != result.stdout:
+        raise Invalid(f"{CI_ACCESS}: differs from a fresh render. Regenerate it with\n  {shown}\n"
+                      "review the diff, and apply it to the management cluster by hand (ci/README.md)")
+    print(f"{CI_ACCESS}: matches hydra ci render of {len(clusters)} clusters")
+
+
 def validate(root):
     with tempfile.TemporaryDirectory(prefix="gitops-schema-cache-") as cache:
         _validate(root, cache)
@@ -367,6 +398,7 @@ def _validate(root, cache):
         for document in parse(result.stdout, label):
             inspect_document(document, root, label, resources, directory.relative_to(root))
         schema_validate(resources, label, cache)
+    ci_access_validate(root)
     print(f"GitOps validation passed; built {len(builds)} Kustomize directories.")
 
 

@@ -34,8 +34,10 @@ download 'https://github.com/rhysd/actionlint/releases/download/v1.7.12' \
 # it. v0.6.0 began installing Cilium through Cluster API Add-on Provider Helm
 # (cni: hydra, ciliumVersion, PET-100); v0.7.0 also waits for Cilium's agents
 # and operator to roll out, read through the workload cluster's API (PET-103);
-# v0.8.0 restarts them when Cilium's values change (rollOutCiliumPods, PET-105).
-# The hydra-* lines in tool-checksums.txt are v0.8.0's.
+# v0.8.0 restarts them when Cilium's values change (rollOutCiliumPods, PET-105);
+# v0.9.0 adds `hydra ci render`, which validate.py runs to check that
+# ci/hydra-mgmt-access.yaml equals a fresh render (PET-104).
+# The hydra-* lines in tool-checksums.txt are v0.9.0's.
 download_binary() {
   local base="$1" asset="$2" binary="$3"
   curl --fail --silent --show-error --location --retry 3 "$base/$asset" -o "$asset"
@@ -44,5 +46,5 @@ download_binary() {
   shasum -a 256 -c selected-checksum
   install -m 0755 "$asset" "$dest/$binary"
 }
-download_binary 'https://github.com/Petatron/hydra/releases/download/v0.8.0' \
+download_binary 'https://github.com/Petatron/hydra/releases/download/v0.9.0' \
   "hydra-$os-$arch" hydra

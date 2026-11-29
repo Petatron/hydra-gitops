@@ -97,7 +97,9 @@ A merge that changes a workload cluster's hydra.yaml therefore changes that clus
 Read the plan comment before merging.
 
 `validate.py` checks hydra.yaml by rendering it with the `hydra` binary that `install-tools.sh`
-pins (v0.8.0), not with kubeconform. Bump that pin, with its checksums,
+pins (v0.9.0), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
+`hydra ci render` of every `clusters/*/hydra.yaml` (PET-104); re-render it when a cluster is added
+or hydra-mgmt's address moves. Bump that pin, with its checksums,
 when a hydra.yaml needs a newer CLI.
 
 Schemas under `schemas/` are **generated, not hand-written** — pinned to immutable upstream commits

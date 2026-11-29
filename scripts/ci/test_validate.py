@@ -141,6 +141,37 @@ class ValidationTests(unittest.TestCase):
         self.write("clusters/c/hydra.yaml", yaml.safe_dump(self.hydra_config()) + "---\n" + yaml.safe_dump(pod()))
         self.run_validation("must be the only document")
 
+    def mgmt_config(self):
+        return {"apiVersion": "hydra.io/v1alpha1", "kind": "ClusterConfig",
+                "metadata": {"name": "hydra-mgmt"},
+                "spec": {"storagePool": "p", "image": {"name": "i"},
+                         "network": {"controlPlaneEndpoint": "10.0.0.5", "bridges": ["br0"], "cni": "external"}}}
+
+    def render_access(self):
+        files = sorted(str(p.relative_to(self.root)) for p in self.root.glob("clusters/*/hydra.yaml"))
+        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml"]
+        for f in files:
+            command += ["-f", f]
+        return subprocess.run(command, cwd=self.root, capture_output=True, text=True, check=True).stdout
+
+    def test_ci_access_matches_a_fresh_render(self):
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
+        self.write("clusters/c/hydra.yaml", self.hydra_config(cni="external"))
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access())
+        self.run_validation()
+
+    def test_stale_ci_access_is_refused(self):
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access())
+        # A cluster added without rendering the access again: its Secrets are
+        # not granted, so its first apply would fail part way.
+        self.write("clusters/c/hydra.yaml", self.hydra_config(cni="external"))
+        self.run_validation("differs from a fresh render")
+
+    def test_missing_ci_access_is_refused(self):
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
+        self.run_validation("differs from a fresh render")
+
     def test_invalid_yaml(self):
         self.write("broken.yaml", "spec: [unterminated")
         self.run_validation("YAML parse failed")
