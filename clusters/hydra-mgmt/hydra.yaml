@@ -32,3 +32,21 @@ spec:
     vcpus: 2
     memory: 6Gi
     diskSize: 40Gi
+    # PET-106: the API server trusts the hydra deploy workflow's own OIDC
+    # token, so CI holds no stored credential. Values were read from real runs
+    # of both deploy jobs (hydra-gitops#45: plan on pull_request_target, apply
+    # on push), not guessed. Changing this block rolls the control plane:
+    # take an etcd backup and apply by hand. The control plane needs HTTPS
+    # egress to token.actions.githubusercontent.com for its signing keys;
+    # without it CI is refused and certificates still work.
+    authentication:
+      jwt:
+        - issuer: https://token.actions.githubusercontent.com
+          # audiences defaults to [hydra:hydra-mgmt]
+          usernamePrefix: "github:"
+          requiredClaims:
+            repository_id: "1200190147"        # Petatron/hydra-gitops
+            repository_owner_id: "123859887"   # Petatron
+            job_workflow_ref: Petatron/hydra-gitops/.github/workflows/hydra-deploy.yaml@refs/heads/main
+            workflow_ref: Petatron/hydra-gitops/.github/workflows/hydra-deploy.yaml@refs/heads/main
+            environment: lab-deploy
