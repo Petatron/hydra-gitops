@@ -4,6 +4,8 @@
 #   hydra cluster plan -f clusters/hydra-wl0/hydra.yaml --management-kubeconfig <hydra-mgmt kubeconfig>
 # Pull requests get that plan as a comment, and merging applies it, through
 # .github/workflows/hydra-deploy.yaml (PET-102; see ci/README.md).
+# The CI identity's access is rendered from these files by `hydra ci render`
+# (PET-104): adding a cluster means re-rendering ci/hydra-mgmt-access.yaml.
 # Values are this site's (the reference lab), not defaults.
 #
 # Cilium is hydra's (cni: hydra, PET-101): a HelmChartProxy that Cluster API
