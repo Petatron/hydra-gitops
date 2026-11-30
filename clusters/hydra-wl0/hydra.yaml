@@ -7,7 +7,8 @@
 # The CI identity's access is rendered from these files by `hydra ci render`
 # (PET-104): adding a cluster means re-rendering ci/hydra-mgmt-access.yaml.
 # PET-106: that deploy authenticates with the job's own OIDC token (hydra ci
-# token, ci/hydra-mgmt.kubeconfig): nothing is stored.
+# token, ci/hydra-mgmt.kubeconfig): nothing is stored, and no ServiceAccount
+# token exists.
 # Values are this site's (the reference lab), not defaults.
 #
 # Cilium is hydra's (cni: hydra, PET-101): a HelmChartProxy that Cluster API
