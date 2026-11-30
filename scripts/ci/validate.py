@@ -29,6 +29,11 @@ TOOL_TIMEOUT = 300
 # CI's reach, or keep a removed one's in it.
 CI_MANAGEMENT = "clusters/hydra-mgmt/hydra.yaml"
 CI_ACCESS = "ci/hydra-mgmt-access.yaml"
+# PET-106: the token users the access binds (one per line, # comments), and
+# the kubeconfig CI authenticates with: server, CA and `hydra ci token`, never
+# a credential.
+CI_USERS = "ci/hydra-mgmt-users"
+CI_KUBECONFIG = "ci/hydra-mgmt.kubeconfig"
 SHARED_PATHS = (Path("infrastructure/storage"),)
 SELF_REPOSITORY = re.compile(
     r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
@@ -351,6 +356,14 @@ def ci_access_validate(root, paths):
     command = ["hydra", "ci", "render", "--management", CI_MANAGEMENT]
     for cluster in clusters:
         command += ["-f", str(cluster)]
+    users = []
+    if Path(CI_USERS) in rel:
+        users = [line.strip() for line in (root / CI_USERS).read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith("#")]
+    for user in users:
+        command += ["--user", user]
+    if users:
+        ci_kubeconfig_validate(root, rel)
     shown = " ".join(command) + f" -o {CI_ACCESS}"
     try:
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False,
@@ -364,6 +377,43 @@ def ci_access_validate(root, paths):
         raise Invalid(f"{CI_ACCESS}: differs from a fresh render. Regenerate it with\n  {shown}\n"
                       "review the diff, and apply it to the management cluster by hand (ci/README.md)")
     print(f"{CI_ACCESS}: matches hydra ci render of {len(clusters)} clusters")
+
+
+def ci_kubeconfig_validate(root, rel):
+    """Check CI's committed kubeconfig carries no credential.
+
+    It is committed and reviewed, so it may hold only the management API's
+    address, its CA, and `hydra ci token` as the credential plugin.
+    """
+    if Path(CI_KUBECONFIG) not in rel:
+        raise Invalid(f"{CI_USERS} names token users but {CI_KUBECONFIG} is missing; "
+                      "write it with hydra ci init --user --kubeconfig-out")
+    docs = list(parse((root / CI_KUBECONFIG).read_text(), CI_KUBECONFIG))
+    if len(docs) != 1 or not isinstance(docs[0], dict) or docs[0].get("kind") != "Config":
+        raise Invalid(f"{CI_KUBECONFIG}: must be one kubeconfig document")
+    cfg = docs[0]
+    for cluster in cfg.get("clusters") or []:
+        c = (cluster or {}).get("cluster") or {}
+        if not str(c.get("server", "")).startswith("https://"):
+            raise Invalid(f"{CI_KUBECONFIG}: the server must be https")
+        if c.get("insecure-skip-tls-verify") or not c.get("certificate-authority-data"):
+            raise Invalid(f"{CI_KUBECONFIG}: the server must be verified with an embedded CA")
+    users = cfg.get("users") or []
+    if not users:
+        raise Invalid(f"{CI_KUBECONFIG}: no user")
+    for u in users:
+        user = (u or {}).get("user") or {}
+        extra = set(user) - {"exec"}
+        if extra:
+            raise Invalid(f"{CI_KUBECONFIG}: user {u.get('name')!r} carries {sorted(extra)}; "
+                          "a committed kubeconfig may hold no credential, only the exec plugin")
+        ex = user.get("exec") or {}
+        args = ex.get("args") or []
+        if (ex.get("command") != "hydra" or args[:3] != ["ci", "token", "--audience"] or len(args) != 4
+                or ex.get("interactiveMode") != "Never" or ex.get("env")):
+            raise Invalid(f"{CI_KUBECONFIG}: user {u.get('name')!r} must authenticate with exactly "
+                          "`hydra ci token --audience <audience>` (interactiveMode Never, no env)")
+    print(f"{CI_KUBECONFIG}: no credential; authenticates with hydra ci token")
 
 
 def validate(root):

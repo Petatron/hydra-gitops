@@ -132,11 +132,27 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
 
    ```bash
    F=(); for f in clusters/*/hydra.yaml; do F+=(-f "$f"); done   # bash or zsh
-   hydra ci render --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" -o ci/hydra-mgmt-access.yaml
-   hydra ci init --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" \
+   U=(); while read -r u; do case "$u" in ''|\#*) ;; *) U+=(--user "$u") ;; esac; done < ci/hydra-mgmt-users
+   hydra ci render --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" -o ci/hydra-mgmt-access.yaml
+   hydra ci init --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" \
+     --kubeconfig-out ci/hydra-mgmt.kubeconfig \
      --management-kubeconfig <management admin kubeconfig> [--bastion <user@host>] \
      --repo Petatron/hydra-gitops --env lab-deploy --secret LAB_MGMT_KUBECONFIG
    ```
+
+   **No stored credential (PET-106).** CI authenticates as the token user in
+   `ci/hydra-mgmt-users`, `github:repo:Petatron/hydra-gitops:environment:lab-deploy`.
+   - hydra-mgmt's API server trusts that user's tokens: `spec.controlPlane.authentication` in
+     `clusters/hydra-mgmt/hydra.yaml`, pinned to this repository, `hydra-deploy.yaml` on `main` and
+     the `lab-deploy` environment. Those values were read from real runs of both jobs.
+   - The workflow uses the committed `ci/hydra-mgmt.kubeconfig`. It holds the server, its CA and
+     `hydra ci token`, which fetches each job's own OIDC token. `validate.py` refuses it if it ever
+     carries a credential.
+   - Until the ServiceAccount is dropped, it stays bound beside the user. That is why the `init`
+     line still passes `--secret`, which re-stores its token; the workflow no longer reads it.
+     Dropping it means rendering with `--no-service-account` (and no `--secret`), running `init`,
+     deleting namespace `hydra-ci-access` (which revokes the token), and deleting the
+     `LAB_MGMT_KUBECONFIG` secret.
 
    `render` changes nothing when the committed file is current; `git diff` should show nothing
    before you run `init`.
@@ -149,9 +165,10 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
    - checks that the environment exists and has a branch policy;
    - checks that the kubeconfig reaches hydra-mgmt itself;
    - lists the objects and asks before applying them, policy first;
-   - waits for the token, then proves with it that the policy is enforced;
-   - stores the kubeconfig with `gh secret set` on stdin, so the token is never printed or written
-     to disk.
+   - for each `--user`, proves the policy is enforced for that username before binding its rights,
+     then binds them, then checks again; it writes `ci/hydra-mgmt.kubeconfig`;
+   - while the ServiceAccount is bound: waits for its token, proves the policy with it, and stores
+     its kubeconfig with `gh secret set` on stdin, so the token is never printed or written to disk.
 
    The kubeconfig's server is hydra-mgmt's `controlPlaneEndpoint`, the address the runner reaches
    through the route.
@@ -161,7 +178,7 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
 
    ```bash
    kubectl --kubeconfig <management admin kubeconfig> auth can-i --list -n default \
-     --as system:serviceaccount:hydra-ci-access:hydra-ci
+     --as github:repo:Petatron/hydra-gitops:environment:lab-deploy --as-group system:authenticated
    ```
 
 5. **Prove it:** open a PR that changes nothing a cluster would notice (a comment in a `hydra.yaml`).
@@ -170,8 +187,8 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
 
 ## Changing the machinery
 
-The apply job runs on a push to `main`, so GitHub runs the workflow **as merged**, with the
-`lab-deploy` secrets. A change to the workflow, `scripts/ci/`, `ci/` or any other workflow (which
+The apply job runs on a push to `main`, so GitHub runs the workflow **as merged**, in the
+`lab-deploy` environment, whose jobs' OIDC tokens hydra-mgmt trusts. A change to the workflow, `scripts/ci/`, `ci/` or any other workflow (which
 can name `lab-deploy` too) is therefore deploy code with the token's rights, and the plan comment
 does not review it:
 
@@ -181,9 +198,9 @@ does not review it:
   the code on `main` at planning time; a merged change to the machinery can remove it, which is
   why the review is what counts;
 - the control GitHub enforces whatever the merged code says is **required reviewers on the
-  `lab-deploy` environment**: then no job, rewritten or not, receives the secret without a person
-  approving the run. It is off today, because it makes every plan wait for approval as well (plan
-  needs the same secret). Branch protection on `main` (one approving review) is the gate instead.
+  `lab-deploy` environment**: then no job, rewritten or not, runs in that environment (and so gets
+  a token hydra-mgmt trusts) without a person approving the run. It is off today, because it makes
+  every plan wait for approval as well (plan needs the same token). Branch protection on `main` (one approving review) is the gate instead.
 
 ## Operating it
 
@@ -207,8 +224,12 @@ environment the job used, not a deploy.
 
 ## Rotating credentials
 
-- **The identity's token:** delete the Secret `hydra-ci-access/hydra-ci-token` on the management
-  cluster (this revokes it). Then run `hydra ci init` (setup step 2), which makes a new token and
-  stores it.
+- **The token user has nothing to rotate:** each job's token lives minutes. To revoke it, render
+  without that `--user` and run `init` (its bindings shrink before the policy narrows). To shut
+  every token out at once, remove the authenticator from `clusters/hydra-mgmt/hydra.yaml` and
+  apply hydra-mgmt by hand.
+- **The ServiceAccount's token**, while it is still bound: delete the Secret
+  `hydra-ci-access/hydra-ci-token` on the management cluster (this revokes it), then run
+  `hydra ci init` (setup step 2), which makes a new token and stores it.
 - **Tailscale:** the federated identity has no secret. Revoking it in the Tailscale admin console
   stops every run from reaching the lab.

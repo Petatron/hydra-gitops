@@ -98,8 +98,10 @@ Read the plan comment before merging.
 
 `validate.py` checks hydra.yaml by rendering it with the `hydra` binary that `install-tools.sh`
 pins (v0.10.0), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
-`hydra ci render` of every `clusters/*/hydra.yaml` (PET-104); re-render it when a cluster is added
-or hydra-mgmt's address moves. Bump that pin, with its checksums,
+`hydra ci render` of every `clusters/*/hydra.yaml` (PET-104), with each user in
+`ci/hydra-mgmt-users`; re-render it when a cluster is added or hydra-mgmt's address moves. CI holds
+no stored credential (PET-106): it authenticates with each job's OIDC token through the committed
+`ci/hydra-mgmt.kubeconfig`, which validation refuses if it ever carries a credential. Bump that pin, with its checksums,
 when a hydra.yaml needs a newer CLI.
 
 Schemas under `schemas/` are **generated, not hand-written** — pinned to immutable upstream commits

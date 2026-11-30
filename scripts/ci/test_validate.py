@@ -183,6 +183,67 @@ class ValidationTests(unittest.TestCase):
         self.write("clusters/scratch/hydra.yaml", self.hydra_config(cni="external"))
         self.run_validation()
 
+    def oidc_mgmt_config(self):
+        cfg = self.mgmt_config()
+        cfg["spec"]["controlPlane"] = {"authentication": {"jwt": [{
+            "issuer": "https://token.actions.githubusercontent.com", "usernamePrefix": "github:",
+            "requiredClaims": {"repository_id": "1", "repository_owner_id": "2",
+                               "job_workflow_ref": "o/r/.github/workflows/d.yaml@refs/heads/main",
+                               "workflow_ref": "o/r/.github/workflows/d.yaml@refs/heads/main",
+                               "environment": "e"}}]}}
+        return cfg
+
+    USER = "github:repo:o/r:environment:e"
+
+    def exec_kubeconfig(self, **user):
+        return {"apiVersion": "v1", "kind": "Config", "current-context": "c",
+                "clusters": [{"name": "m", "cluster": {"server": "https://10.0.0.5:6443",
+                                                         "certificate-authority-data": "Q0E="}}],
+                "contexts": [{"name": "c", "context": {"cluster": "m", "user": "u"}}],
+                "users": [{"name": "u", "user": user or {"exec": {
+                    "apiVersion": "client.authentication.k8s.io/v1", "command": "hydra",
+                    "args": ["ci", "token", "--audience", "hydra:hydra-mgmt"], "interactiveMode": "Never"}}}]}
+
+    def render_access_users(self):
+        files = sorted(str(p.relative_to(self.root)) for p in self.root.glob("clusters/*/hydra.yaml"))
+        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml", "--user", self.USER]
+        for f in files:
+            command += ["-f", f]
+        return subprocess.run(command, cwd=self.root, capture_output=True, text=True, check=True).stdout
+
+    def with_token_user(self, kubeconfig=None):
+        self.write("clusters/hydra-mgmt/hydra.yaml", self.oidc_mgmt_config())
+        self.write("ci/hydra-mgmt-users", "# CI's token users\n" + self.USER + "\n")
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access_users())
+        if kubeconfig is not None:
+            self.write("ci/hydra-mgmt.kubeconfig", kubeconfig)
+
+    def test_ci_access_with_token_users_and_their_kubeconfig(self):
+        self.with_token_user(self.exec_kubeconfig())
+        self.run_validation()
+
+    def test_token_users_need_the_kubeconfig(self):
+        self.with_token_user()
+        self.run_validation("ci/hydra-mgmt.kubeconfig is missing")
+
+    def test_access_rendered_without_the_users_is_stale(self):
+        self.with_token_user(self.exec_kubeconfig())
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access())
+        self.run_validation("differs from a fresh render")
+
+    def test_committed_kubeconfig_holds_no_credential(self):
+        for user, want in (({"token": "abc"}, "carries ['token']"),
+                           ({"exec": {"command": "sh", "args": ["-c", "x"], "interactiveMode": "Never"}}, "hydra ci token"),
+                           ({"exec": {"command": "hydra", "args": ["ci", "token", "--audience", "a"],
+                                      "interactiveMode": "Never", "env": [{"name": "X", "value": "y"}]}}, "no env")):
+            with self.subTest(want=want):
+                self.with_token_user(self.exec_kubeconfig(**user))
+                self.run_validation(want)
+        insecure = self.exec_kubeconfig()
+        insecure["clusters"][0]["cluster"]["insecure-skip-tls-verify"] = True
+        self.with_token_user(insecure)
+        self.run_validation("embedded CA")
+
     def test_missing_ci_access_is_refused(self):
         self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())
         self.run_validation("differs from a fresh render")
