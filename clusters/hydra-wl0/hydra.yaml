@@ -78,4 +78,4 @@ spec:
   # it needs `hydra cluster apply --allow-remove=keda`, by hand.
   addons:
     - name: keda
-      version: 2.21.0
+      version: 2.21.1
