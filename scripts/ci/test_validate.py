@@ -232,7 +232,7 @@ class ValidationTests(unittest.TestCase):
         self.run_validation("differs from a fresh render")
 
     def test_committed_kubeconfig_holds_no_credential(self):
-        for user, want in (({"token": "abc"}, "carries ['token']"),
+        for user, want in (({"token": "abc"}, "carries no credential"),
                            ({"exec": {"command": "sh", "args": ["-c", "x"], "interactiveMode": "Never"}}, "hydra ci token"),
                            ({"exec": {"command": "hydra", "args": ["ci", "token", "--audience", "a"],
                                       "interactiveMode": "Never", "env": [{"name": "X", "value": "y"}]}}, "no env")):
@@ -242,7 +242,61 @@ class ValidationTests(unittest.TestCase):
         insecure = self.exec_kubeconfig()
         insecure["clusters"][0]["cluster"]["insecure-skip-tls-verify"] = True
         self.with_token_user(insecure)
-        self.run_validation("embedded CA")
+        self.run_validation("exactly server and certificate-authority-data")
+
+    def test_committed_kubeconfig_reaches_only_the_management_cluster(self):
+        # The job's token goes wherever the server says: only hydra-mgmt's own
+        # endpoint may receive it.
+        for server in ("https://10.0.0.6:6443", "https://10.0.0.5.evil.example:6443",
+                       "https://x@10.0.0.5:6443", "https://10.0.0.5:6444", "http://10.0.0.5:6443",
+                       "https://10.0.0.5:6443/path"):
+            with self.subTest(server=server):
+                cfg = self.exec_kubeconfig()
+                cfg["clusters"][0]["cluster"]["server"] = server
+                self.with_token_user(cfg)
+                self.run_validation("must be https://10.0.0.5:6443")
+        proxied = self.exec_kubeconfig()
+        proxied["clusters"][0]["cluster"]["proxy-url"] = "http://proxy.example:3128"
+        self.with_token_user(proxied)
+        self.run_validation("no proxy-url")
+
+    def test_committed_kubeconfig_requests_an_accepted_audience(self):
+        for audience, want in (("hydra:other", "not one the management cluster accepts"),
+                               ("", "not one the management cluster accepts")):
+            with self.subTest(audience=audience):
+                cfg = self.exec_kubeconfig()
+                cfg["users"][0]["user"]["exec"]["args"][3] = audience
+                self.with_token_user(cfg)
+                self.run_validation(want)
+
+    def test_malformed_kubeconfig_is_refused_not_crashed(self):
+        for mutate, want in ((lambda c: c.update(users=[None]), "non-empty list of entries"),
+                             (lambda c: c.update(clusters=[]), "non-empty list of entries"),
+                             (lambda c: c["users"][0]["user"].update(exec="hydra"), "exactly `hydra ci token")):
+            with self.subTest(want=want):
+                cfg = self.exec_kubeconfig()
+                mutate(cfg)
+                self.with_token_user(cfg)
+                self.run_validation(want)
+
+    def test_kubeconfig_is_checked_even_without_users(self):
+        # Emptying the users file must not let a credential in the kubeconfig
+        # through: the workflow copies it on every run.
+        self.with_token_user(self.exec_kubeconfig(token="abc"))
+        self.write("ci/hydra-mgmt-users", "# none\n")
+        self.write("ci/hydra-mgmt-access.yaml", self.render_access_oidc_no_users())
+        self.run_validation("carries no credential")
+
+    def render_access_oidc_no_users(self):
+        files = sorted(str(p.relative_to(self.root)) for p in self.root.glob("clusters/*/hydra.yaml"))
+        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml"]
+        for f in files:
+            command += ["-f", f]
+        return subprocess.run(command, cwd=self.root, capture_output=True, text=True, check=True).stdout
+
+    def test_kubeconfig_without_its_management_cluster_is_refused(self):
+        self.write("ci/hydra-mgmt.kubeconfig", self.exec_kubeconfig())
+        self.run_validation("present, but clusters/hydra-mgmt/hydra.yaml is not")
 
     def test_missing_ci_access_is_refused(self):
         self.write("clusters/hydra-mgmt/hydra.yaml", self.mgmt_config())

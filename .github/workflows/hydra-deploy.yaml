@@ -66,10 +66,11 @@ jobs:
           bash scripts/ci/install-tools.sh "$RUNNER_TEMP/bin"
           # The kubeconfig's credential plugin runs `hydra` from PATH.
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # PET-106: the claims of the OIDC token this job would present to the
-      # management API (audience hydra:hydra-mgmt), so the authenticator's
-      # requiredClaims and the bound user are read from a real run, not
-      # guessed. Only these claims are printed, never the token.
+      # PET-106: the claims of the OIDC token this job presents to the
+      # management API (audience hydra:hydra-mgmt). They were read here to set
+      # hydra-mgmt's requiredClaims and the bound user; kept until the first
+      # runs on that token are proven, to diagnose a mismatch, then removed
+      # with the ServiceAccount. Only these claims are printed, never the token.
       - &claims
         name: This job's OIDC claims (no token is printed)
         run: |
