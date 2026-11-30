@@ -166,9 +166,10 @@ def application_destination(spec, label):
 def application_paths(resource, root, label, origin):
     workload = len(origin.parts) >= 2 and origin.parts[0] == "clusters" and (
         len(origin.parts) >= 3 or (root / origin).is_dir())
-    home = bool(origin.parts) and origin.parts[0] in {"apps", "bootstrap"}
-    if not (workload or home) or "management-cluster" in origin.parts:
-        raise Invalid(f"{label}: Application is not allowed outside home/cluster Application trees")
+    # The home cluster's tree (bootstrap/ and top-level apps/) was retired in
+    # PET-95: an Application lives only in a cluster's own tree.
+    if not workload or "management-cluster" in origin.parts:
+        raise Invalid(f"{label}: Application is not allowed outside clusters/<name>/ Application trees")
     spec = resource.get("spec")
     if not isinstance(spec, dict):
         raise Invalid(f"{label}: Application spec must be a mapping")
@@ -205,13 +206,9 @@ def application_paths(resource, root, label, origin):
         # Also prevent pointing at an ancestor that could sweep management RBAC in.
         if any(p.is_dir() for p in resolved.rglob("management-cluster")):
             raise Invalid(f"{label}: Application path contains management-cluster/")
-        if workload:
-            allowed = (Path(*origin.parts[:2]), *SHARED_PATHS)
-            if not any(target.is_relative_to(prefix) for prefix in allowed):
-                raise Invalid(f"{label}: Application path crosses cluster boundary: {path}")
-        elif home:
-            if target == Path(".") or target.is_relative_to("clusters"):
-                raise Invalid(f"{label}: home Application path crosses cluster boundary: {path}")
+        allowed = (Path(*origin.parts[:2]), *SHARED_PATHS)
+        if not any(target.is_relative_to(prefix) for prefix in allowed):
+            raise Invalid(f"{label}: Application path crosses cluster boundary: {path}")
 
 
 def inspect_document(value, root, label, resources, origin, ancestors=None, require_identity=False):

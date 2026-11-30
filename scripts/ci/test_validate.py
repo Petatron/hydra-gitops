@@ -16,7 +16,12 @@ def pod(image="busybox:1.37.0"):
             "spec": {"containers": [{"name": "test", "image": image}]}}
 
 
-def app(path="workloads"):
+# Where tests put an Application, and the cluster-owned directory it points
+# at by default: since PET-95 an Application lives only in a cluster's tree.
+APP_FILE = "clusters/test/apps/test.yaml"
+
+
+def app(path="clusters/test/apps"):
     return {"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
             "metadata": {"name": "test"}, "spec": {"project": "default",
             "source": {"repoURL": "https://github.com/Petatron/hydra-gitops.git",
@@ -82,14 +87,14 @@ class ValidationTests(unittest.TestCase):
         source["chart"] = "example"
         source["helm"] = {"valuesObject": {"controller": {"repository": "example/app"}}}
         resource["spec"]["sources"] = [source]
-        self.write("apps/test.yaml", resource)
+        self.write(APP_FILE, resource)
         self.run_validation("image repository override requires")
         source["helm"]["valuesObject"]["controller"]["tag"] = "1.2.3"
-        self.write("apps/test.yaml", resource)
+        self.write(APP_FILE, resource)
         self.run_validation()
 
     def test_valid_native_and_crd_resources(self):
-        self.write("apps/test.yaml", app())
+        self.write(APP_FILE, app())
         self.write("pool.yaml", {"apiVersion": "metallb.io/v1beta1", "kind": "IPAddressPool",
                    "metadata": {"name": "test"}, "spec": {"addresses": ["192.0.2.1-192.0.2.5"]}})
         self.write("cilium.yaml", {"apiVersion": "cilium.io/v2", "kind": "CiliumNetworkPolicy",
@@ -370,66 +375,66 @@ data:
         # exercises kubeconform rather than an earlier guard.
         resource = app()
         resource["spec"]["project"] = 42
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Kubernetes schema validation failed")
 
     def test_application_spec_must_be_a_mapping(self):
         resource = app()
         resource["spec"] = "oops"
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Application spec must be a mapping")
 
     def test_application_source_must_be_a_mapping(self):
         resource = app()
         resource["spec"]["source"] = "oops"
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Application source must be a mapping")
 
     def test_multisource_entry_must_be_a_mapping(self):
         resource = app()
         del resource["spec"]["source"]
         resource["spec"]["sources"] = ["oops"]
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Application source must be a mapping")
 
     def test_destination_must_be_a_mapping(self):
         resource = app()
         resource["spec"]["destination"] = 42
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Application destination must be a mapping")
 
     def test_destination_cannot_target_another_cluster(self):
         resource = app()
         resource["spec"]["destination"] = {"server": "https://192.168.16.10:6443", "namespace": "default"}
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("destination.server must be")
 
     def test_destination_cannot_name_a_registered_cluster(self):
         resource = app()
         resource["spec"]["destination"] = {"name": "management", "namespace": "default"}
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("destination.name must be")
 
     def test_destination_cannot_set_both_server_and_name(self):
         resource = app()
         resource["spec"]["destination"] = {"server": "https://kubernetes.default.svc",
                                            "name": "in-cluster", "namespace": "default"}
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("only one of server or name")
 
     def test_destination_is_required(self):
         resource = app()
         del resource["spec"]["destination"]
-        self.write("apps/broken.yaml", resource)
+        self.write("clusters/test/apps/broken.yaml", resource)
         self.run_validation("Application destination must be a mapping")
 
     def test_in_cluster_destinations_are_accepted(self):
         by_server = app()
-        self.write("apps/by-server.yaml", by_server)
+        self.write("clusters/test/apps/by-server.yaml", by_server)
         by_name = app()
         by_name["metadata"]["name"] = "by-name"
         by_name["spec"]["destination"] = {"name": "in-cluster", "namespace": "default"}
-        self.write("apps/by-name.yaml", by_name)
+        self.write("clusters/test/apps/by-name.yaml", by_name)
         self.run_validation()
 
     def test_binary_tagged_scalar_is_rejected_cleanly(self):
@@ -470,17 +475,17 @@ data:
                 self.run_validation("Kubernetes schema validation failed")
 
     def test_missing_application_path(self):
-        self.write("apps/test.yaml", app("typo"))
+        self.write(APP_FILE, app("typo"))
         self.run_validation("Application path is not an existing directory")
 
     def test_missing_multisource_path(self):
         resource = app()
         resource["spec"]["sources"] = [resource["spec"].pop("source"), app("missing")["spec"]["source"]]
-        self.write("apps/test.yaml", resource)
+        self.write(APP_FILE, resource)
         self.run_validation("Application path is not an existing directory")
 
     def test_file_is_not_an_application_directory(self):
-        self.write("apps/test.yaml", app("workloads/pod.yaml"))
+        self.write(APP_FILE, app("workloads/pod.yaml"))
         self.run_validation("Application path is not an existing directory")
 
     def test_git_source_must_be_this_repository(self):
@@ -489,7 +494,7 @@ data:
             with self.subTest(url=url):
                 resource = app()
                 resource["spec"]["source"]["repoURL"] = url
-                self.write("apps/test.yaml", resource)
+                self.write(APP_FILE, resource)
                 self.run_validation("requires this repository's repoURL")
 
     def test_supported_self_repository_urls(self):
@@ -498,7 +503,7 @@ data:
             with self.subTest(url=url):
                 resource = app()
                 resource["spec"]["source"]["repoURL"] = url
-                self.write("apps/test.yaml", resource)
+                self.write(APP_FILE, resource)
                 self.run_validation()
 
     def test_git_source_must_track_main(self):
@@ -506,7 +511,7 @@ data:
             with self.subTest(revision=revision):
                 resource = app()
                 resource["spec"]["source"]["targetRevision"] = revision
-                self.write("apps/test.yaml", resource)
+                self.write(APP_FILE, resource)
                 self.run_validation("requires targetRevision: main")
 
     def test_multisource_repository_and_revision(self):
@@ -516,7 +521,7 @@ data:
                 other = app()["spec"]["source"]
                 other[field] = value
                 resource["spec"]["sources"] = [resource["spec"].pop("source"), other]
-                self.write("apps/test.yaml", resource)
+                self.write(APP_FILE, resource)
                 self.run_validation("Git source path requires")
 
     def test_workload_cannot_reference_home_or_other_cluster(self):
@@ -553,13 +558,17 @@ data:
             {"target": {"kind": "Pod", "name": "test"}, "patch": yaml.safe_dump(patch)}]})
         self.run_validation("Application is not allowed outside")
 
-    def test_home_cannot_reference_workload_cluster(self):
+    def test_retired_home_tree_is_rejected(self):
+        # PET-95 retired bootstrap/ and top-level apps/: an Application there
+        # is refused wherever it points.
         (self.root / "clusters/hydra-wl0/apps").mkdir(parents=True)
+        (self.root / "infrastructure/storage").mkdir(parents=True)
         for origin in ["apps", "bootstrap"]:
-            with self.subTest(origin=origin):
-                self.write(f"{origin}/bad.yaml", app("clusters/hydra-wl0/apps"))
-                self.run_validation("crosses cluster boundary")
-                (self.root / origin / "bad.yaml").unlink()
+            for target in ["clusters/hydra-wl0/apps", "infrastructure/storage"]:
+                with self.subTest(origin=origin, target=target):
+                    self.write(f"{origin}/bad.yaml", app(target))
+                    self.run_validation("Application is not allowed outside")
+                    (self.root / origin / "bad.yaml").unlink()
 
     def test_workload_own_and_shared_storage_paths_allowed(self):
         for target in ["clusters/hydra-wl0/apps", "infrastructure/storage", "infrastructure/storage/nested"]:
@@ -601,7 +610,7 @@ data:
         for name in [".git", "workloads"]:
             (self.root / name).rename(checkout / name)
         self.root = checkout
-        self.write("apps/test.yaml", app())
+        self.write(APP_FILE, app())
         self.run_validation()
 
     def test_rendered_application_keeps_cluster_scope(self):
@@ -613,18 +622,18 @@ data:
         self.run_validation("crosses cluster boundary")
 
     def test_path_escape(self):
-        self.write("apps/test.yaml", app("../"))
+        self.write(APP_FILE, app("../"))
         self.run_validation("Application path escapes repository")
 
     def test_management_path(self):
         self.write("clusters/test/management-cluster/rbac.yaml", {"apiVersion": "v1", "kind": "Namespace",
                    "metadata": {"name": "management"}})
-        self.write("apps/test.yaml", app("clusters/test/management-cluster"))
+        self.write(APP_FILE, app("clusters/test/management-cluster"))
         self.run_validation("must not reference management-cluster/")
 
     def test_management_ancestor(self):
         self.write("clusters/test/management-cluster/rbac.yaml", "")
-        self.write("apps/test.yaml", app("clusters/test"))
+        self.write(APP_FILE, app("clusters/test"))
         self.run_validation("contains management-cluster/")
 
     def test_secret_anywhere_including_json_list(self):
@@ -712,7 +721,7 @@ data:
         resource["spec"]["source"] = {
             "repoURL": "https://helm.cilium.io/", "chart": "cilium", "targetRevision": "1.19.1",
             "helm": {"values": yaml.safe_dump(values)} if as_string else {"valuesObject": values}}
-        self.write("apps/test.yaml", resource)
+        self.write(APP_FILE, resource)
 
     def test_helm_image_mapping_rejects_floating_tags(self):
         for tag in ["latest", "", None]:
