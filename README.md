@@ -1,32 +1,27 @@
 # hydra-gitops
 
-Argo CD configuration for two Kubernetes clusters: the hand-built **home
-cluster** and the Hydra-created **hydra-wl0** workload cluster. Each root
+Argo CD configuration for the Hydra-created **hydra-wl0** workload cluster, and
+the `hydra.yaml` files that describe each Hydra cluster. hydra-wl0's root
 Application watches `main` and reconciles its own tree.
 
 > **A merge to `main` changes live clusters automatically**, normally within
 > about three minutes. Applications self-heal drift and generally prune removed
-> resources. The hydra-wl0 Cilium Application deliberately disables pruning and
-> omits the deletion finalizer so losing its Application does not delete the CNI.
-> Review cluster targeting and deletion impact before merging.
+> resources. Review cluster targeting and deletion impact before merging.
 
-> **Never apply top-level `apps/` or `bootstrap/root-app.yaml` to hydra-wl0.**
-> The home Cilium configuration defaults to pod CIDR `10.0.0.0/8`, while hydra-wl0
-> uses `10.244.0.0/16`; it also enables kube-proxy replacement while hydra-wl0
-> still runs kube-proxy. The home infrastructure tree includes a MetalLB pool
-> (`192.168.15.200-250`) inside the site's DHCP range, risking address collisions.
-> hydra-wl0 deliberately has no MetalLB Application. See the
-> [cluster-specific explanation](clusters/hydra-wl0/README.md).
+> **The hand-built home cluster's tree is retired (PET-95).** `bootstrap/`, the
+> top-level `apps/` (Argo CD, Cilium, KEDA, MetalLB) and its MetalLB pool and
+> namespaces were removed: no cluster ran that root, and its Cilium Application
+> would have fought hydra's. The validator refuses an Application outside
+> `clusters/<name>/`. Platform addons such as Cilium and KEDA are declared in a
+> cluster's `hydra.yaml` instead, and installed by hydra through Cluster API
+> Add-on Provider Helm.
 
 ## Architecture
 
 ```text
 main
-├── bootstrap/root-app.yaml       → home cluster's Argo CD
-│   └── apps/                    → Argo CD, Cilium, KEDA, MetalLB
-│       └── infrastructure/      → namespaces, MetalLB pool, local-path storage
 └── clusters/hydra-wl0/root-app.yaml → hydra-wl0's Argo CD
-    └── clusters/hydra-wl0/apps/   → Cilium, storage, Cluster Autoscaler
+    └── clusters/hydra-wl0/apps/   → storage, Cluster Autoscaler
         ├── infrastructure/storage/              (shared)
         └── clusters/hydra-wl0/cluster-autoscaler/
 
@@ -38,8 +33,8 @@ Cluster Autoscaler in hydra-wl0
 
 The autoscaler's **management cluster** is a separate target from hydra-wl0.
 It has no Argo CD managing the `management-cluster/` manifests; they must never
-be wired into an Application. The two GitOps roots above describe the repo's
-configuration, not a claim that both roots are currently installed or healthy.
+be wired into an Application. The GitOps root above describes the repo's
+configuration, not a claim that it is currently installed or healthy.
 
 ## Repository layout
 
@@ -47,19 +42,7 @@ configuration, not a claim that both roots are currently installed or healthy.
 .github/                           # Validation workflow, PR template, CODEOWNERS
 scripts/ci/                        # Local/CI validator and failure-case tests
 schemas/                           # Pinned Hydra CRD JSON schemas and provenance
-bootstrap/                         # Home cluster's one-time entry point
-├── install.sh                     # Installs Argo CD and applies the home root
-├── argo-cd.yaml                    # Bootstrap-era Argo CD Application reference
-└── root-app.yaml                  # Watches only apps/
-apps/                              # Home cluster Applications
-├── argo-cd.yaml
-├── cilium.yaml
-├── keda.yaml
-├── metallb.yaml
-└── infrastructure.yaml            # Watches infrastructure/ recursively
 infrastructure/
-├── metallb/address-pool.yaml      # Home pool; unsafe on hydra-wl0's DHCP network
-├── namespaces/namespaces.yaml
 └── storage/local-path.yaml        # Shared local-path provisioner and default SC
 clusters/hydra-wl0/
 ├── README.md
@@ -75,10 +58,6 @@ clusters/hydra-wl0/
 
 Run commands from this repository's root. Confirm the target with
 `kubectl config current-context` before any bootstrap operation.
-
-**Home cluster only:** `bash bootstrap/install.sh` installs Argo CD using the
-current kubectl context, waits for it, then applies `bootstrap/root-app.yaml`.
-This script is not the hydra-wl0 bootstrap procedure.
 
 **hydra-wl0:** follow the
 [cluster bootstrap and GitOps handoff runbook](https://github.com/Petatron/hydra-bootstrap/blob/main/docs/cluster-bootstrap.md).
@@ -96,7 +75,7 @@ kubectl --context hydra-wl0 -n argocd rollout status deployment/argocd-server --
 kubectl --context hydra-wl0 apply -f clusters/hydra-wl0/root-app.yaml
 ```
 
-Both bootstrap paths currently use Argo CD's floating `stable` install URL.
+The bootstrap uses Argo CD's floating `stable` install URL.
 Bootstrap/steady-state ownership, sync ordering, chart pinning, and layout
 restructuring are tracked in [PET-18](https://linear.app/petatron/issue/PET-18).
 
@@ -152,8 +131,8 @@ Create a branch and PR. Add or edit an Application under the intended cluster's
 `helm.valuesObject` for chart settings. Git-backed source paths must exist in
 this repository on `targetRevision: main` and cannot include management-cluster
 manifests. Applications under `clusters/<name>/` may reference only their own
-cluster tree or the shared `infrastructure/storage/` subtree. Home Applications
-under `apps/` and `bootstrap/` cannot reference `clusters/`. Resolved paths enforce
+cluster tree or the shared `infrastructure/storage/` subtree, and an
+Application anywhere else is refused. Resolved paths enforce
 these boundaries through `..`, including Kustomize output. Repository symlinks
 are rejected, including in-repository, extensionless, directory, and dangling
 links: watched paths must not alias manual-only management resources.

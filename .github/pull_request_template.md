@@ -2,7 +2,7 @@
 
 <!-- What changes, and why? Link the Linear issue. -->
 
-- Target cluster: <!-- home / hydra-wl0 / management / CI-docs only -->
+- Target cluster: <!-- hydra-wl0 / management / CI-docs only -->
 - Paths reconciled by Argo CD:
 
 ## Out-of-band steps

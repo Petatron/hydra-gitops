@@ -10,12 +10,15 @@
 
 ## What this repo is
 
-Argo CD configuration for **two** Kubernetes clusters, each with its own root Application watching
-`main`:
+Argo CD configuration for **hydra-wl0**, the workload cluster Hydra itself created, and the
+`hydra.yaml` of each Hydra cluster (applied by the `hydra deploy` workflow). hydra-wl0's root:
+`clusters/hydra-wl0/root-app.yaml` → `clusters/hydra-wl0/apps/`.
 
-- **home** — the hand-built cluster. Root: `bootstrap/root-app.yaml` → `apps/` → `infrastructure/`.
-- **hydra-wl0** — the workload cluster Hydra itself created. Root:
-  `clusters/hydra-wl0/root-app.yaml` → `clusters/hydra-wl0/apps/`.
+**The hand-built home cluster's tree is retired (PET-95).** `bootstrap/`, the top-level `apps/` and
+its MetalLB pool and namespaces were removed; no cluster ran that root. `validate.py` refuses an
+Argo CD Application anywhere outside `clusters/<name>/`. Do not bring a top-level tree back:
+platform addons (Cilium, KEDA, metrics-server) go in a cluster's `hydra.yaml` `spec.addons`, and
+hydra installs them through Cluster API Add-on Provider Helm.
 
 Applications self-heal drift and generally prune removed resources.
 
@@ -32,32 +35,23 @@ scripts/ci/         # validate.py + its failure-case tests, pinned tool installe
 ci/                 # hydra deploy: the CI identity + guard policy for hydra-mgmt (applied by hand),
                     #   its kind test (test-policy.sh) and runbook
 schemas/            # pinned CRD JSON schemas and their provenance
-bootstrap/          # home cluster's one-time entry point (install.sh, root-app.yaml)
-apps/               # home cluster Applications — Argo CD, Cilium, KEDA, MetalLB
-infrastructure/     # home: namespaces, MetalLB pool, local-path storage
+infrastructure/     # storage/: the local-path provisioner, shared by clusters' storage Applications
 clusters/hydra-wl0/ # hydra-wl0 Applications — storage, Cluster Autoscaler; hydra.yaml (hydra CLI)
   management-cluster/  # NOT reconciled by Argo CD — see below
 ```
 
 ## The three rules that matter most
 
-### 1. Never point hydra-wl0 at the home tree
+### 1. An Application belongs to one cluster's tree, and addons belong in hydra.yaml
 
-Do **not** apply top-level `apps/` or `bootstrap/root-app.yaml` to hydra-wl0. They are incompatible
-in three concrete ways:
+Every Argo CD Application lives under `clusters/<name>/` and may reference only that tree or the
+shared `infrastructure/storage/`. Never add a top-level tree that several clusters would sync: the
+retired home tree's Cilium (pod CIDR `10.0.0.0/8`, kube-proxy replacement) and its MetalLB pool
+(`192.168.15.200-250`, inside the site's DHCP range) were each wrong for hydra-wl0. hydra-wl0
+deliberately runs no MetalLB. A platform addon goes in the cluster's `hydra.yaml`, not in Argo CD.
 
-| | home | hydra-wl0 |
-|---|---|---|
-| Pod CIDR | `10.0.0.0/8` | `10.244.0.0/16` |
-| kube-proxy | replaced by Cilium | still running |
-| MetalLB | pool `192.168.15.200-250` | **none, deliberately** |
-
-The home pod CIDR would not match what KCP gave kubeadm on hydra-wl0, and the MetalLB pool sits
-inside the site's DHCP range — applying it risks address collisions on a live network. See
-`clusters/hydra-wl0/README.md`.
-
-The two GitOps roots describe the repo's *configuration*. They are **not** a claim that both roots
-are currently installed or healthy — check the cluster before assuming.
+The GitOps root describes the repo's *configuration*. It is **not** a claim that the root is
+currently installed or healthy — check the cluster before assuming.
 
 ### 2. `clusters/hydra-wl0/management-cluster/` must never be wired into an Application
 
@@ -97,7 +91,7 @@ A merge that changes a workload cluster's hydra.yaml therefore changes that clus
 Read the plan comment before merging.
 
 `validate.py` checks hydra.yaml by rendering it with the `hydra` binary that `install-tools.sh`
-pins (v0.10.0), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
+pins (v0.11.0), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
 `hydra ci render` of every `clusters/*/hydra.yaml` (PET-104), with each user in
 `ci/hydra-mgmt-users`; re-render it when a cluster is added or hydra-mgmt's address moves. CI holds
 no stored credential (PET-106): it authenticates with each job's OIDC token through the committed
@@ -114,7 +108,7 @@ move with them or validation silently checks against the old shape.
 Fill in `.github/pull_request_template.md` honestly — it exists because this repo can break
 production:
 
-- **Target cluster** — home / hydra-wl0 / management / CI-docs only.
+- **Target cluster** — hydra-wl0 / management / CI-docs only.
 - **Paths reconciled by Argo CD** — which Applications pick this up.
 - **Out-of-band steps** — say "None" or list ordered steps with explicit cluster contexts. Include
   management RBAC, credential creation or rotation, and node-group annotations. **Never paste
