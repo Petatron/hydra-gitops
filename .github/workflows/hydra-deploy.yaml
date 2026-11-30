@@ -66,23 +66,6 @@ jobs:
           bash scripts/ci/install-tools.sh "$RUNNER_TEMP/bin"
           # The kubeconfig's credential plugin runs `hydra` from PATH.
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # PET-106: the claims of the OIDC token this job presents to the
-      # management API (audience hydra:hydra-mgmt). They were read here to set
-      # hydra-mgmt's requiredClaims and the bound user; kept until the first
-      # runs on that token are proven, to diagnose a mismatch, then removed
-      # with the ServiceAccount. Only these claims are printed, never the token.
-      - &claims
-        name: This job's OIDC claims (no token is printed)
-        run: |
-          curl -fsS -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=hydra:hydra-mgmt" |
-            python3 -c '
-          import base64, json, sys
-          payload = json.load(sys.stdin)["value"].split(".")[1]
-          claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-          for k in ("sub", "aud", "repository", "repository_id", "repository_owner_id",
-                    "job_workflow_ref", "workflow_ref", "environment", "event_name", "ref"):
-              print(f"{k}: {claims.get(k)}")'
       - &tailnet
         name: Join the tailnet (ephemeral, tag:git-ci)
         uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
@@ -152,7 +135,6 @@ jobs:
           persist-credentials: false
       - *python
       - *tools
-      - *claims
       - *tailnet
       - *kubeconfig
       - name: Apply the reviewed plans

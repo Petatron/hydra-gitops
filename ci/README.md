@@ -133,11 +133,11 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
    ```bash
    F=(); for f in clusters/*/hydra.yaml; do F+=(-f "$f"); done   # bash or zsh
    U=(); while read -r u || [ -n "$u" ]; do case "$u" in ''|\#*) ;; *) U+=(--user "$u") ;; esac; done < ci/hydra-mgmt-users
-   hydra ci render --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" -o ci/hydra-mgmt-access.yaml
-   hydra ci init --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" \
+   hydra ci render --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" --no-service-account -o ci/hydra-mgmt-access.yaml
+   hydra ci init --management clusters/hydra-mgmt/hydra.yaml "${F[@]}" "${U[@]}" --no-service-account \
      --kubeconfig-out ci/hydra-mgmt.kubeconfig \
      --management-kubeconfig <management admin kubeconfig> [--bastion <user@host>] \
-     --repo Petatron/hydra-gitops --env lab-deploy --secret LAB_MGMT_KUBECONFIG
+     --repo Petatron/hydra-gitops --env lab-deploy
    ```
 
    **No stored credential (PET-106).** CI authenticates as the token user in
@@ -148,11 +148,10 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
    - The workflow uses the committed `ci/hydra-mgmt.kubeconfig`. It holds the server, its CA and
      `hydra ci token`, which fetches each job's own OIDC token. `validate.py` refuses it if it ever
      carries a credential.
-   - Until the ServiceAccount is dropped, it stays bound beside the user. That is why the `init`
-     line still passes `--secret`, which re-stores its token; the workflow no longer reads it.
-     Dropping it means rendering with `--no-service-account` (and no `--secret`), running `init`,
-     deleting namespace `hydra-ci-access` (which revokes the token), and deleting the
-     `LAB_MGMT_KUBECONFIG` secret.
+   - The listed users are CI's only identities: there is no ServiceAccount and no long-lived token
+     (`--no-service-account`; `validate.py` renders that way whenever a user is listed). The
+     ServiceAccount that preceded them, its token and the `LAB_MGMT_KUBECONFIG` secret were
+     deleted in PET-106.
 
    `render` changes nothing when the committed file is current; `git diff` should show nothing
    before you run `init`.
@@ -170,8 +169,7 @@ can't. The token can also patch the `default` Namespace's labels, which apply ne
      rest, policy first;
    - for each `--user`, proves the policy is enforced for that username before binding its rights,
      then binds them, then checks again; it writes `ci/hydra-mgmt.kubeconfig`;
-   - while the ServiceAccount is bound: waits for its token, proves the policy with it, and stores
-     its kubeconfig with `gh secret set` on stdin, so the token is never printed or written to disk.
+   - warns if an old ServiceAccount is still there: its token would still authenticate.
 
    The kubeconfig's server is hydra-mgmt's `controlPlaneEndpoint`, the address the runner reaches
    through the route.
@@ -231,8 +229,5 @@ environment the job used, not a deploy.
   without that `--user` and run `init` (its bindings shrink before the policy narrows). To shut
   every token out at once, remove the authenticator from `clusters/hydra-mgmt/hydra.yaml` and
   apply hydra-mgmt by hand.
-- **The ServiceAccount's token**, while it is still bound: delete the Secret
-  `hydra-ci-access/hydra-ci-token` on the management cluster (this revokes it), then run
-  `hydra ci init` (setup step 2), which makes a new token and stores it.
 - **Tailscale:** the federated identity has no secret. Revoking it in the Tailscale admin console
   stops every run from reaching the lab.

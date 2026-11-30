@@ -206,7 +206,8 @@ class ValidationTests(unittest.TestCase):
 
     def render_access_users(self):
         files = sorted(str(p.relative_to(self.root)) for p in self.root.glob("clusters/*/hydra.yaml"))
-        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml", "--user", self.USER]
+        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml", "--user", self.USER,
+                   "--no-service-account"]
         for f in files:
             command += ["-f", f]
         return subprocess.run(command, cwd=self.root, capture_output=True, text=True, check=True).stdout
@@ -225,6 +226,18 @@ class ValidationTests(unittest.TestCase):
     def test_token_users_need_the_kubeconfig(self):
         self.with_token_user()
         self.run_validation("ci/hydra-mgmt.kubeconfig is missing")
+
+    def test_listed_users_leave_no_service_account(self):
+        # Rendered with the users but also the ServiceAccount: stale, since
+        # listed users are CI's only identities.
+        self.with_token_user(self.exec_kubeconfig())
+        files = sorted(str(p.relative_to(self.root)) for p in self.root.glob("clusters/*/hydra.yaml"))
+        command = ["hydra", "ci", "render", "--management", "clusters/hydra-mgmt/hydra.yaml", "--user", self.USER]
+        for f in files:
+            command += ["-f", f]
+        self.write("ci/hydra-mgmt-access.yaml",
+                   subprocess.run(command, cwd=self.root, capture_output=True, text=True, check=True).stdout)
+        self.run_validation("differs from a fresh render")
 
     def test_access_rendered_without_the_users_is_stale(self):
         self.with_token_user(self.exec_kubeconfig())
