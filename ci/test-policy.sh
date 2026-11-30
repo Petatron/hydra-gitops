@@ -2,7 +2,9 @@
 # Tests the hydra-ci-guard admission policy and the CI identity's RBAC in
 # ci/hydra-mgmt-access.yaml, in a throwaway kind cluster (needs kind, kubectl,
 # Docker). Stand-in CRDs accept any spec; the manifest is applied as is, and
-# each request is made as the CI identity, dry run and real.
+# each request is made as each CI identity the manifest binds, dry run and
+# real: the ServiceAccount when it is rendered, and every token user in
+# ci/hydra-mgmt-users (PET-106) as a token arrives (group system:authenticated).
 #
 #   bash ci/test-policy.sh
 #
@@ -109,7 +111,6 @@ kubectl --context "kind-$NAME" wait --for condition=established crd --all --time
 kubectl --context "kind-$NAME" apply -f "$ROOT/ci/hydra-mgmt-access.yaml" >/dev/null || exit 1
 
 K="kubectl --context kind-$NAME -n default"
-SA="--as=system:serviceaccount:hydra-ci-access:hydra-ci"
 pass=0; fail=0
 obj() { # kind name labels-json spec-json
   printf '{"apiVersion":"%s","kind":"%s","metadata":{"name":"%s","namespace":"default","labels":%s},"spec":%s}' "$1" "$2" "$3" "$4" "$5"; }
@@ -122,16 +123,21 @@ check() { # expect desc -- command...
 C=cluster.x-k8s.io/v1beta2; KCPV=controlplane.cluster.x-k8s.io/v1beta2; KCTV=bootstrap.cluster.x-k8s.io/v1beta2
 HMTV=infrastructure.cluster.x-k8s.io/v1beta1; HCPV=addons.cluster.x-k8s.io/v1alpha1
 mg='{"hydra.io/cluster":"hydra-mgmt"}'; wl='{"hydra.io/cluster":"hydra-wl0"}'
-# Seed as admin: the objects that exist on hydra-mgmt today.
-for o in "$(obj $C Cluster hydra-mgmt "$mg" '{}')" "$(obj $KCPV KubeadmControlPlane hydra-mgmt-cp "$mg" '{"replicas":3}')" \
-         "$(obj $HMTV HydraMachineTemplate hydra-mgmt-cp-pdh '{}' '{}')" "$(obj $HMTV HydraMachineTemplate hydra-wl0-md-0 '{}' '{}')" \
-         "$(obj $KCPV KubeadmControlPlane hydra-wl0-cp "$wl" '{"replicas":3}')" \
-         "$(obj $HCPV HelmChartProxy foreign-proxy "$wl" '{"clusterSelector":{"matchLabels":{"cni.hydra.io/cilium":"hydra-mgmt"}}}')" \
-         "$(obj $HCPV HelmChartProxy hydra-wl0-old "$wl" '{"clusterSelector":{"matchLabels":{"hydra.io/cluster":"hydra-wl0"}}}')"; do
-  # A seed that failed would turn later "deny" cases into misses that pass.
-  echo "$o" | $K apply -f - >/dev/null || { echo "seeding failed: $o" >&2; exit 1; }
-done
+# Seed as admin: the objects that exist on hydra-mgmt today. Re-seeded for
+# each identity, since some cases create or delete objects.
+seed() {
+  $K delete clusters.cluster.x-k8s.io,machinedeployments.cluster.x-k8s.io,kubeadmcontrolplanes.controlplane.cluster.x-k8s.io,kubeadmconfigtemplates.bootstrap.cluster.x-k8s.io,hydramachinetemplates.infrastructure.cluster.x-k8s.io,hydraclusters.infrastructure.cluster.x-k8s.io,helmchartproxies.addons.cluster.x-k8s.io --all >/dev/null 2>&1
+  for o in "$(obj $C Cluster hydra-mgmt "$mg" '{}')" "$(obj $KCPV KubeadmControlPlane hydra-mgmt-cp "$mg" '{"replicas":3}')" \
+           "$(obj $HMTV HydraMachineTemplate hydra-mgmt-cp-pdh '{}' '{}')" "$(obj $HMTV HydraMachineTemplate hydra-wl0-md-0 '{}' '{}')" \
+           "$(obj $KCPV KubeadmControlPlane hydra-wl0-cp "$wl" '{"replicas":3}')" \
+           "$(obj $HCPV HelmChartProxy foreign-proxy "$wl" '{"clusterSelector":{"matchLabels":{"cni.hydra.io/cilium":"hydra-mgmt"}}}')" \
+           "$(obj $HCPV HelmChartProxy hydra-wl0-old "$wl" '{"clusterSelector":{"matchLabels":{"hydra.io/cluster":"hydra-wl0"}}}')"; do
+    # A seed that failed would turn later "deny" cases into misses that pass.
+    echo "$o" | $K apply -f - >/dev/null || { echo "seeding failed: $o" >&2; exit 1; }
+  done
+}
 
+cases() {
 echo "== hydra-mgmt: plan (dry run) passes, real writes are refused"
 check allow "dry-run create Cluster hydra-mgmt (plan)" -- bash -c "echo '$(obj $C Cluster hydra-mgmt "$mg" '{"x":1}')' | $K $SA apply --server-side --field-manager=hydra-hydra-mgmt --force-conflicts --dry-run=server -f -"
 check deny  "real SSA of Cluster hydra-mgmt" -- bash -c "echo '$(obj $C Cluster hydra-mgmt "$mg" '{"x":1}')' | $K $SA apply --server-side --field-manager=hydra-hydra-mgmt --force-conflicts -f -"
@@ -170,5 +176,22 @@ check deny  "read Secret hydra-mgmt-kubeconfig" -- $K $SA get secret hydra-mgmt-
 check deny  "edit the guard policy itself" -- kubectl --context kind-$NAME $SA delete validatingadmissionpolicy hydra-ci-guard
 echo "== a person is not affected"
 check allow "admin patches KCP hydra-mgmt-cp" -- $K patch kubeadmcontrolplanes hydra-mgmt-cp --type merge -p '{"spec":{"replicas":3}}'
-echo "pass=$pass fail=$fail"
+}
+
+# Every identity the manifest binds.
+ids=()
+grep -q '^kind: ServiceAccount$' "$ROOT/ci/hydra-mgmt-access.yaml" &&
+  ids+=("--as=system:serviceaccount:hydra-ci-access:hydra-ci")
+if [ -f "$ROOT/ci/hydra-mgmt-users" ]; then
+  while read -r u || [ -n "$u" ]; do
+    case "$u" in ''|\#*) ;; *) ids+=("--as=$u --as-group=system:authenticated") ;; esac
+  done < "$ROOT/ci/hydra-mgmt-users"
+fi
+[ ${#ids[@]} -gt 0 ] || { echo "the manifest binds no CI identity" >&2; exit 1; }
+for SA in "${ids[@]}"; do
+  echo "#### as ${SA}"
+  seed
+  cases
+done
+echo "pass=$pass fail=$fail (${#ids[@]} identities)"
 [ $fail -eq 0 ]

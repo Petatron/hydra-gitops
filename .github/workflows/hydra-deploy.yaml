@@ -8,10 +8,13 @@ name: hydra deploy
 # - pull_request_target runs this file and the scripts as they are on main.
 #   A PR's hydra.yaml files are read as data from git objects; nothing from a
 #   PR is checked out or run. PRs from forks are never planned.
-# - The lab-deploy environment holds the management cluster's kubeconfig and
-#   allows only main (pull_request_target runs on main). Its token's identity
-#   (ci/hydra-mgmt-access.yaml) cannot delete clusters, control planes, pools
-#   or health checks.
+# - No credential is stored (PET-106). Each job authenticates to the
+#   management API with its own GitHub OIDC token, through the committed
+#   ci/hydra-mgmt.kubeconfig (`hydra ci token`). hydra-mgmt's API server trusts
+#   only tokens of this repository, this workflow on main, and the lab-deploy
+#   environment, which allows only main (pull_request_target runs on main).
+#   The identity (ci/hydra-mgmt-access.yaml) cannot delete clusters, control
+#   planes, pools or health checks.
 # - Apply runs only the plan recorded on the merged PR's final head, and only
 #   if planning main again gives the same plan. hydra-mgmt is plan-only.
 
@@ -41,7 +44,7 @@ jobs:
       cancel-in-progress: true
     permissions:
       contents: read
-      id-token: write       # Tailscale workload identity federation
+      id-token: write       # Tailscale, and the management API (hydra ci token)
       pull-requests: write  # the plan comment
       statuses: write       # hydra/plan
     steps:
@@ -61,10 +64,13 @@ jobs:
         run: |
           python -m pip install --require-hashes -r scripts/ci/requirements.txt
           bash scripts/ci/install-tools.sh "$RUNNER_TEMP/bin"
-      # PET-106: the claims of the OIDC token this job would present to the
-      # management API (audience hydra:hydra-mgmt), so the authenticator's
-      # requiredClaims and the bound user are read from a real run, not
-      # guessed. Only these claims are printed, never the token.
+          # The kubeconfig's credential plugin runs `hydra` from PATH.
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # PET-106: the claims of the OIDC token this job presents to the
+      # management API (audience hydra:hydra-mgmt). They were read here to set
+      # hydra-mgmt's requiredClaims and the bound user; kept until the first
+      # runs on that token are proven, to diagnose a mismatch, then removed
+      # with the ServiceAccount. Only these claims are printed, never the token.
       - &claims
         name: This job's OIDC claims (no token is printed)
         run: |
@@ -88,14 +94,12 @@ jobs:
           version: '1.104.7'
           sha256sum: e56693ff74a64f2591b7e819c280635a100aae1ddfb0ef058fcd052b7cd8d16c
           use-cache: 'false'
+      # The committed kubeconfig: the server, its CA and `hydra ci token`,
+      # which fetches this job's OIDC token (id-token: write) when hydra calls
+      # the API. Nothing secret is read here.
       - &kubeconfig
-        name: Management cluster kubeconfig
-        env:
-          KUBECONFIG_DATA: ${{ secrets.LAB_MGMT_KUBECONFIG }}
-        run: |
-          [ -n "$KUBECONFIG_DATA" ] || { echo "::error::set LAB_MGMT_KUBECONFIG on the lab-deploy environment (ci/README.md)"; exit 1; }
-          umask 077
-          printf '%s\n' "$KUBECONFIG_DATA" > "$RUNNER_TEMP/mgmt.kubeconfig"
+        name: Management cluster kubeconfig (job's OIDC token)
+        run: cp ci/hydra-mgmt.kubeconfig "$RUNNER_TEMP/mgmt.kubeconfig"
       - name: Plan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -138,7 +142,7 @@ jobs:
     permissions:
       contents: read
       actions: read         # the plan artifact
-      id-token: write       # Tailscale workload identity federation
+      id-token: write       # Tailscale, and the management API (hydra ci token)
       pull-requests: write  # the result comment on the merged PR
       statuses: write       # hydra/apply/<cluster>: a plan is applied at most once
     steps:

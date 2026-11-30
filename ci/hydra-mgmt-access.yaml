@@ -56,7 +56,7 @@ spec:
         resources: ["*/*"]  # every resource and subresource, should RBAC ever grant one
   matchConditions:
     - name: hydra-ci-only
-      expression: "request.userInfo.username == 'system:serviceaccount:hydra-ci-access:hydra-ci'"
+      expression: "request.userInfo.username in ['system:serviceaccount:hydra-ci-access:hydra-ci', 'github:repo:Petatron/hydra-gitops:environment:lab-deploy']"
     - name: real-writes-only
       expression: '!request.dryRun'
   variables:
@@ -202,6 +202,11 @@ subjects:
   - kind: ServiceAccount
     name: hydra-ci
     namespace: hydra-ci-access
+  # A token user: usernamePrefix + the claim the management cluster's
+  # authenticator maps (spec.controlPlane.authentication).
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "github:repo:Petatron/hydra-gitops:environment:lab-deploy"
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -225,3 +230,8 @@ subjects:
   - kind: ServiceAccount
     name: hydra-ci
     namespace: hydra-ci-access
+  # A token user: usernamePrefix + the claim the management cluster's
+  # authenticator maps (spec.controlPlane.authentication).
+  - apiGroup: rbac.authorization.k8s.io
+    kind: User
+    name: "github:repo:Petatron/hydra-gitops:environment:lab-deploy"

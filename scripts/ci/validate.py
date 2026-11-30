@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import urllib.parse
 import sys
 import tempfile
 
@@ -29,6 +30,11 @@ TOOL_TIMEOUT = 300
 # CI's reach, or keep a removed one's in it.
 CI_MANAGEMENT = "clusters/hydra-mgmt/hydra.yaml"
 CI_ACCESS = "ci/hydra-mgmt-access.yaml"
+# PET-106: the token users the access binds (one per line, # comments), and
+# the kubeconfig CI authenticates with: server, CA and `hydra ci token`, never
+# a credential.
+CI_USERS = "ci/hydra-mgmt-users"
+CI_KUBECONFIG = "ci/hydra-mgmt.kubeconfig"
 SHARED_PATHS = (Path("infrastructure/storage"),)
 SELF_REPOSITORY = re.compile(
     r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
@@ -341,16 +347,28 @@ def ci_access_validate(root, paths):
     rel = {p.relative_to(root) for p in paths if p.exists()}
     clusters = sorted(p for p in rel if len(p.parts) == 3 and p.parts[0] == "clusters" and p.name == "hydra.yaml")
     has_management, has_access = Path(CI_MANAGEMENT) in rel, Path(CI_ACCESS) in rel
+    has_kubeconfig = Path(CI_KUBECONFIG) in rel
     if not has_management:
-        if has_access:
-            # The access file can no longer be regenerated, so nothing would
-            # keep it in step with the clusters; refuse rather than skip.
-            raise Invalid(f"{CI_ACCESS}: present, but {CI_MANAGEMENT} is not; the access is rendered from it. "
-                          f"Restore it, or remove {CI_ACCESS} too")
+        # The access file can no longer be regenerated, and the kubeconfig no
+        # longer checked against the cluster it reaches: refuse, not skip.
+        for present, name in ((has_access, CI_ACCESS), (has_kubeconfig, CI_KUBECONFIG)):
+            if present:
+                raise Invalid(f"{name}: present, but {CI_MANAGEMENT} is not; it is derived from it. "
+                              f"Restore it, or remove {name} too")
         return  # no management cluster described here: nothing to render
     command = ["hydra", "ci", "render", "--management", CI_MANAGEMENT]
     for cluster in clusters:
         command += ["-f", str(cluster)]
+    users = []
+    if Path(CI_USERS) in rel:
+        users = [line.strip() for line in (root / CI_USERS).read_text().splitlines()
+                 if line.strip() and not line.lstrip().startswith("#")]
+    for user in users:
+        command += ["--user", user]
+    # The workflow copies the kubeconfig on every run, so it is checked
+    # whenever it is in the tree, and required whenever a user is listed.
+    if users or has_kubeconfig:
+        ci_kubeconfig_validate(root, rel, bool(users))
     shown = " ".join(command) + f" -o {CI_ACCESS}"
     try:
         result = subprocess.run(command, cwd=root, capture_output=True, text=True, check=False,
@@ -364,6 +382,81 @@ def ci_access_validate(root, paths):
         raise Invalid(f"{CI_ACCESS}: differs from a fresh render. Regenerate it with\n  {shown}\n"
                       "review the diff, and apply it to the management cluster by hand (ci/README.md)")
     print(f"{CI_ACCESS}: matches hydra ci render of {len(clusters)} clusters")
+
+
+def management_identity(root):
+    """The management cluster's API host:port and the audiences its token
+    authenticators accept, from its own hydra.yaml."""
+    docs = list(parse((root / CI_MANAGEMENT).read_text(), CI_MANAGEMENT))
+    cfg = docs[0] if docs and isinstance(docs[0], dict) else {}
+    meta, spec = cfg.get("metadata") or {}, cfg.get("spec") or {}
+    endpoint = str((spec.get("network") or {}).get("controlPlaneEndpoint") or "")
+    host, _, port = endpoint.partition(":")
+    audiences = set()
+    for jwt in ((spec.get("controlPlane") or {}).get("authentication") or {}).get("jwt") or []:
+        if isinstance(jwt, dict):
+            audiences.update(jwt.get("audiences") or [f"hydra:{meta.get('name')}"])
+    return host, int(port or 6443), audiences
+
+
+def ci_kubeconfig_validate(root, rel, required):
+    """Check CI's committed kubeconfig reaches the management cluster and
+    carries no credential.
+
+    It is committed and reviewed, so it may hold only the management API's
+    address (exactly the management cluster's controlPlaneEndpoint), its CA,
+    and `hydra ci token --audience <an audience that cluster accepts>`. A
+    token sent anywhere else, or a credential in the file, is refused.
+    """
+    if Path(CI_KUBECONFIG) not in rel:
+        if required:
+            raise Invalid(f"{CI_USERS} names token users but {CI_KUBECONFIG} is missing; "
+                          "write it with hydra ci init --user --kubeconfig-out")
+        return
+    bad = lambda why: Invalid(f"{CI_KUBECONFIG}: {why}")  # noqa: E731
+    docs = list(parse((root / CI_KUBECONFIG).read_text(), CI_KUBECONFIG))
+    if len(docs) != 1 or not isinstance(docs[0], dict) or docs[0].get("kind") != "Config":
+        raise bad("must be one kubeconfig document")
+    host, port, audiences = management_identity(root)
+    if not host:
+        raise bad(f"{CI_MANAGEMENT} has no controlPlaneEndpoint to check the server against")
+    if not audiences:
+        raise bad(f"{CI_MANAGEMENT} trusts no token issuer (spec.controlPlane.authentication)")
+    clusters, users = docs[0].get("clusters"), docs[0].get("users")
+    for name, entries in (("clusters", clusters), ("users", users)):
+        if not isinstance(entries, list) or not entries or not all(isinstance(e, dict) for e in entries):
+            raise bad(f"{name} must be a non-empty list of entries")
+    for entry in clusters:
+        c = entry.get("cluster")
+        if not isinstance(c, dict) or set(c) != {"server", "certificate-authority-data"}:
+            raise bad("each cluster may hold exactly server and certificate-authority-data "
+                      "(no proxy-url, insecure-skip-tls-verify or CA file)")
+        if not isinstance(c["certificate-authority-data"], str) or not c["certificate-authority-data"].strip():
+            raise bad("the server must be verified with an embedded CA")
+        url = urllib.parse.urlsplit(str(c["server"]))
+        try:
+            url_port = url.port or 443
+        except ValueError:
+            url_port = None
+        if (url.scheme != "https" or url.username or url.password or url.path not in ("", "/")
+                or url.query or url.fragment or url.hostname != host or url_port != port):
+            raise bad(f"the server must be https://{host}:{port}, the management cluster's "
+                      f"controlPlaneEndpoint, got {c['server']!r}")
+    for entry in users:
+        user = entry.get("user")
+        if not isinstance(user, dict) or set(user) != {"exec"}:
+            raise bad(f"user {entry.get('name')!r} may hold only the exec plugin: "
+                      "a committed kubeconfig carries no credential")
+        ex = user["exec"]
+        args = ex.get("args") if isinstance(ex, dict) else None
+        if (not isinstance(ex, dict) or ex.get("command") != "hydra" or not isinstance(args, list)
+                or len(args) != 4 or args[:3] != ["ci", "token", "--audience"]
+                or ex.get("interactiveMode") != "Never" or ex.get("env")):
+            raise bad(f"user {entry.get('name')!r} must authenticate with exactly "
+                      "`hydra ci token --audience <audience>` (interactiveMode Never, no env)")
+        if args[3] not in audiences:
+            raise bad(f"the audience {args[3]!r} is not one the management cluster accepts {sorted(audiences)}")
+    print(f"{CI_KUBECONFIG}: reaches https://{host}:{port} with hydra ci token; no credential")
 
 
 def validate(root):

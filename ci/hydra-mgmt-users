@@ -1,0 +1,4 @@
+# Token users CI authenticates as (PET-106): usernamePrefix + the OIDC
+# token's sub, read from real runs of the deploy jobs. ci/hydra-mgmt-access.yaml
+# binds them (hydra ci render --user); validate.py renders with each line.
+github:repo:Petatron/hydra-gitops:environment:lab-deploy
