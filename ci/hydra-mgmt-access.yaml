@@ -56,7 +56,7 @@ spec:
         resources: ["*/*"]  # every resource and subresource, should RBAC ever grant one
   matchConditions:
     - name: hydra-ci-only
-      expression: "request.userInfo.username in ['system:serviceaccount:hydra-ci-access:hydra-ci', 'github:repo:Petatron/hydra-gitops:environment:lab-deploy']"
+      expression: "request.userInfo.username == 'github:repo:Petatron/hydra-gitops:environment:lab-deploy'"
     - name: real-writes-only
       expression: '!request.dryRun'
   variables:
@@ -116,34 +116,12 @@ spec:
   policyName: hydra-ci-guard
   validationActions: ["Deny"]
 ---
-apiVersion: v1
-kind: Namespace
-metadata:
-  name: hydra-ci-access
----
 # The namespace of a cluster CI deploys: applied here so that its Role below
 # can be, before the cluster's first deploy.
 apiVersion: v1
 kind: Namespace
 metadata:
   name: default
----
-apiVersion: v1
-kind: ServiceAccount
-metadata:
-  name: hydra-ci
-  namespace: hydra-ci-access
----
-# A long-lived token. Deleting this Secret revokes it; applying this file
-# again makes a new one.
-apiVersion: v1
-kind: Secret
-metadata:
-  name: hydra-ci-token
-  namespace: hydra-ci-access
-  annotations:
-    kubernetes.io/service-account.name: hydra-ci
-type: kubernetes.io/service-account-token
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -199,9 +177,6 @@ roleRef:
   kind: Role
   name: hydra-ci
 subjects:
-  - kind: ServiceAccount
-    name: hydra-ci
-    namespace: hydra-ci-access
   # A token user: usernamePrefix + the claim the management cluster's
   # authenticator maps (spec.controlPlane.authentication).
   - apiGroup: rbac.authorization.k8s.io
@@ -227,9 +202,6 @@ roleRef:
   kind: ClusterRole
   name: hydra-ci
 subjects:
-  - kind: ServiceAccount
-    name: hydra-ci
-    namespace: hydra-ci-access
   # A token user: usernamePrefix + the claim the management cluster's
   # authenticator maps (spec.controlPlane.authentication).
   - apiGroup: rbac.authorization.k8s.io

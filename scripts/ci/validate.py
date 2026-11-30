@@ -30,7 +30,8 @@ TOOL_TIMEOUT = 300
 # CI's reach, or keep a removed one's in it.
 CI_MANAGEMENT = "clusters/hydra-mgmt/hydra.yaml"
 CI_ACCESS = "ci/hydra-mgmt-access.yaml"
-# PET-106: the token users the access binds (one per line, # comments), and
+# PET-106: the token users the access binds (one per line, # comments; when
+# any is listed, they are CI's only identities, with no ServiceAccount), and
 # the kubeconfig CI authenticates with: server, CA and `hydra ci token`, never
 # a credential.
 CI_USERS = "ci/hydra-mgmt-users"
@@ -365,6 +366,10 @@ def ci_access_validate(root, paths):
                  if line.strip() and not line.lstrip().startswith("#")]
     for user in users:
         command += ["--user", user]
+    if users:
+        # CI's identities are exactly the listed token users (PET-106): the
+        # ServiceAccount and its long-lived token are not rendered.
+        command += ["--no-service-account"]
     # The workflow copies the kubeconfig on every run, so it is checked
     # whenever it is in the tree, and required whenever a user is listed.
     if users or has_kubeconfig:
