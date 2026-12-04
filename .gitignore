@@ -5,3 +5,5 @@
 .venv/
 __pycache__/
 *.pyc
+# Tools installed by scripts/ci/install-tools.sh
+.tools/
