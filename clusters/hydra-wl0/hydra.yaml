@@ -70,12 +70,19 @@ spec:
       autoscaling:
         min: 0
         max: 5
-  # Platform addons from hydra's catalogue, installed and kept in step by
-  # Cluster API Add-on Provider Helm on hydra-mgmt (ADR-002; PET-95). Adding,
-  # upgrading or removing one is applied by CI on merge.
+  # Platform addons, each a Helm chart declared in full, installed and kept in
+  # step by Cluster API Add-on Provider Helm on hydra-mgmt (ADR-002 as amended
+  # by PET-108). Adding, upgrading or removing one is applied by CI on merge.
+  # A version or values change is an upgrade. Changing repoURL, chart,
+  # namespace or releaseName uninstalls the release and installs it again, so
+  # hydra refuses it for a protected addon.
   # keda is protected: its CRDs belong to the release, so uninstalling it
   # deletes every ScaledObject, ScaledJob and TriggerAuthentication. Removing
   # it needs `hydra cluster apply --allow-remove=keda`, by hand.
   addons:
     - name: keda
+      repoURL: https://kedacore.github.io/charts
+      chart: keda
       version: 2.21.1
+      namespace: keda
+      protected: true
