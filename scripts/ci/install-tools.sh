@@ -39,8 +39,10 @@ download 'https://github.com/rhysd/actionlint/releases/download/v1.7.12' \
 # ci/hydra-mgmt-access.yaml equals a fresh render (PET-104); v0.10.0 adds
 # spec.controlPlane.authentication and `hydra ci token` (PET-106); v0.11.0
 # adds keda to the addon catalogue (PET-95); v0.12.0 declares any Helm chart
-# in full in spec.addons, protected by the hydra.io/protected label (PET-109).
-# The hydra-* lines in tool-checksums.txt are v0.12.0's.
+# in full in spec.addons, protected by the hydra.io/protected label (PET-109);
+# v0.13.0 runs each cluster's Cluster Autoscaler on the management cluster
+# (spec.autoscaler: hydra) and adds scaleDown: false pools (PET-110).
+# The hydra-* lines in tool-checksums.txt are v0.13.0's.
 download_binary() {
   local base="$1" asset="$2" binary="$3"
   curl --fail --silent --show-error --location --retry 3 "$base/$asset" -o "$asset"
@@ -49,5 +51,5 @@ download_binary() {
   shasum -a 256 -c selected-checksum
   install -m 0755 "$asset" "$dest/$binary"
 }
-download_binary 'https://github.com/Petatron/hydra/releases/download/v0.12.0' \
+download_binary 'https://github.com/Petatron/hydra/releases/download/v0.13.0' \
   "hydra-$os-$arch" hydra
