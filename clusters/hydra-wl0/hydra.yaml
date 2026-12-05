@@ -25,14 +25,10 @@
 # - hycluster-worker-0, the hypervisor host joined to this cluster as a worker
 #   by hand. It has no Cluster API Machine, runs Argo CD and holds radar's
 #   local-path volumes, and hydra does not manage it.
-#
-# The Cluster Autoscaler is hydra's (spec.autoscaler defaults to hydra, PET-110):
-# a Deployment on hydra-mgmt, in this cluster's namespace, that reaches this
-# cluster through the kubeconfig Secret Cluster API maintains. Leader election
-# is the Lease kube-system/cluster-autoscaler on this cluster, so it waits while
-# any other autoscaler for this cluster holds it. md-0 has scaleDown: false:
-# hydra renders its exemption annotations and labels its Machines, and the
-# management cluster's machine policy refuses a delete mark on them.
+# - md-0's Cluster Autoscaler exemption
+#   (cluster.x-k8s.io/autoscaling-options-scaledownutilizationthreshold: "0"),
+#   which hydra.yaml cannot express yet. Server-side apply leaves it in place;
+#   a pool recreated by hydra would not carry it.
 apiVersion: hydra.io/v1alpha1
 kind: ClusterConfig
 metadata:
@@ -64,9 +60,6 @@ spec:
       autoscaling:
         min: 1
         max: 3
-        # Never scaled down (exempt since PET-13): hydra-wl0 has no PDBs to keep
-        # platform pods up through a drain.
-        scaleDown: false
     - name: compute
       vcpus: 4
       memory: 8Gi
