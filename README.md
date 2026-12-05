@@ -21,19 +21,22 @@ Application watches `main` and reconciles its own tree.
 ```text
 main
 └── clusters/hydra-wl0/root-app.yaml → hydra-wl0's Argo CD
-    └── clusters/hydra-wl0/apps/   → storage, Cluster Autoscaler
-        ├── infrastructure/storage/              (shared)
-        └── clusters/hydra-wl0/cluster-autoscaler/
+    └── clusters/hydra-wl0/apps/   → storage
+        └── infrastructure/storage/              (shared)
 
-Cluster Autoscaler in hydra-wl0
-├── in-cluster identity           → workload Pods and Nodes
-└── manually supplied kubeconfig → Cluster API on the management cluster
-                                   (management RBAC is applied separately)
+clusters/hydra-wl0/hydra.yaml      → hydra deploy workflow → hydra-mgmt
+                                     (Cluster API objects, Cilium and KEDA
+                                     proxies, the Cluster Autoscaler)
 ```
 
-The autoscaler's **management cluster** is a separate target from hydra-wl0.
-It has no Argo CD managing the `management-cluster/` manifests; they must never
-be wired into an Application. The GitOps root above describes the repo's
+hydra-wl0's Cluster Autoscaler is hydra's (PET-110): a Deployment on hydra-mgmt
+in the Cluster's namespace, rendered from `clusters/hydra-wl0/hydra.yaml`. It
+reads Cluster API there and reaches hydra-wl0 through the kubeconfig Secret
+Cluster API maintains. Never add an Argo CD Application for it.
+
+The **management cluster** is a separate target from hydra-wl0. It has no Argo
+CD managing the `management-cluster/` manifests; they must never be wired into
+an Application. The GitOps root above describes the repo's
 configuration, not a claim that it is currently installed or healthy.
 
 ## Repository layout
@@ -47,11 +50,11 @@ infrastructure/
 clusters/hydra-wl0/
 ├── README.md
 ├── root-app.yaml                  # Watches only clusters/hydra-wl0/apps/
-├── apps/                          # Shared storage and autoscaler Applications
-│                                  # (Cilium is hydra's: cni: hydra, via CAAPH)
-├── cluster-autoscaler/            # Workload Deployment, RBAC, setup runbook
+├── apps/                          # The storage Application (Cilium, KEDA and
+│                                  # the Cluster Autoscaler are hydra's)
 └── management-cluster/            # Apply manually to management; never via Argo
-                                   # (autoscaler RBAC, etcd backups, alerting)
+                                   # (etcd backups, alerting; the old autoscaler
+                                   # RBAC until it is removed)
 ```
 
 ## Bootstrap and manual prerequisites
@@ -79,24 +82,12 @@ The bootstrap uses Argo CD's floating `stable` install URL.
 Bootstrap/steady-state ownership, sync ordering, chart pinning, and layout
 restructuring are tracked in [PET-18](https://linear.app/petatron/issue/PET-18).
 
-**Autoscaler prerequisites remain outside Argo CD.** Follow the ordered commands
-and credential checks in the [autoscaler runbook](clusters/hydra-wl0/cluster-autoscaler/README.md):
-
-1. On the management cluster, apply
-   `clusters/hydra-wl0/management-cluster/cluster-autoscaler-rbac.yaml`. The Hydra
-   provider must already supply the referenced autoscaler ClusterRole.
-2. Wait for the ServiceAccount token, build and verify a management kubeconfig
-   whose server is reachable from hydra-wl0's pods, and create the
-   `cluster-autoscaler-management-kubeconfig` Secret in hydra-wl0's
-   `cluster-autoscaler` namespace. Create that namespace first if Argo has not
-   synced yet. Keep credentials out of Git and remove temporary credential files.
-3. On the management cluster, set both autoscaler min/max annotations on the
-   intended MachineDeployment. Without them, CA discovers no node group.
-
-Repeat credential setup after loss or rotation; Argo CD does not recreate that
-untracked Secret. Verify actual node-group discovery in autoscaler logs, since
-pod readiness alone does not establish that autoscaling works. Existing
-scale-down policy remains disabled pending PET-13.
+**The Cluster Autoscaler needs no manual steps.** hydra renders it from
+`clusters/hydra-wl0/hydra.yaml` (PET-110), and the hydra deploy workflow applies
+it. The management cluster needs the `hydra-cluster-autoscaler-machines`
+admission policy, which `hydra ci init` applies with CI's access
+([ci/README.md](ci/README.md)). A new autoscaled pool needs only its entry in
+hydra.yaml, then a re-render of `ci/hydra-mgmt-access.yaml`.
 
 **Alerting runs on the management cluster, outside Argo CD too (PET-64).** From
 `clusters/hydra-wl0/management-cluster/`, in this order:
