@@ -36,7 +36,7 @@ ci/                 # hydra deploy: the CI identity + guard policy for hydra-mgm
                     #   its kind test (test-policy.sh) and runbook
 schemas/            # pinned CRD JSON schemas and their provenance
 infrastructure/     # storage/: the local-path provisioner, shared by clusters' storage Applications
-clusters/hydra-wl0/ # hydra-wl0 Applications — storage, Cluster Autoscaler; hydra.yaml (hydra CLI)
+clusters/hydra-wl0/ # hydra-wl0 Applications — storage; hydra.yaml (hydra CLI)
   management-cluster/  # NOT reconciled by Argo CD — see below
 ```
 
@@ -55,15 +55,14 @@ currently installed or healthy — check the cluster before assuming.
 
 ### 2. `clusters/hydra-wl0/management-cluster/` must never be wired into an Application
 
-Those manifests target the **management cluster**, a third target with no Argo CD managing it. The
-Cluster Autoscaler running in hydra-wl0 uses two identities: in-cluster RBAC for workload Pods and
-Nodes, and a **manually supplied kubeconfig** for Cluster API on the management cluster. That
-management-side RBAC is applied out of band, on purpose. Adding it to an Application would have Argo
-CD reconciling a cluster it does not own.
+Those manifests target the **management cluster**, a third target with no Argo CD managing it.
+They are applied out of band, on purpose. Adding them to an Application would have Argo CD
+reconciling a cluster it does not own.
 
-The Cluster Autoscaler also needs **DRA read access** (`resource.k8s.io` — `resourceclaims`,
-`resourceslices`, `deviceclasses`); without it the autoscaler will not start at all, and the failure
-presents as a node-group discovery miss rather than an RBAC error. Do not trim it as unused.
+**hydra-wl0's Cluster Autoscaler is hydra's, not Argo CD's** (PET-110): `clusters/hydra-wl0/hydra.yaml`
+renders it onto hydra-mgmt, and the hydra deploy workflow applies it. Never add an Argo CD
+Application for it. A second autoscaler would contend for the same Lease on hydra-wl0. md-0's scale-down exemption is `scaleDown: false` in
+hydra.yaml.
 
 ### 3. Validate locally — CI will not block you
 

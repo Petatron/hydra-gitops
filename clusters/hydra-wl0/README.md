@@ -40,5 +40,5 @@ These commands assume the current context is hydra-wl0 and Argo CD's namespace
 already exists; see the [root bootstrap instructions](../../README.md#bootstrap-and-manual-prerequisites)
 for commands with explicit contexts and the Cilium prerequisite.
 
-Argo CD then reconciles the Applications in this tree. Cluster Autoscaler still
-requires [manual management RBAC, credential setup, and node-group annotations](cluster-autoscaler/README.md#setup).
+Argo CD then reconciles the Applications in this tree. The Cluster Autoscaler is
+not one of them: hydra runs it on hydra-mgmt from `hydra.yaml` (PET-110).

@@ -1,3 +1,9 @@
+# RETIRED (PET-110): this was the management side of hydra-wl0's Argo CD
+# autoscaler, which is gone. hydra's autoscaler on hydra-mgmt needs none of it.
+# The objects below are still on hydra-mgmt until they are deleted by hand; this
+# file and those objects go together. The ../cluster-autoscaler/README.md it
+# refers to is in git history.
+#
 # ############################################################################
 # APPLIED TO THE MANAGEMENT CLUSTER, NOT TO hydra-wl0.
 #
