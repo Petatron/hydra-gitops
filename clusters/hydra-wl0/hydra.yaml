@@ -78,7 +78,9 @@ spec:
   # hydra refuses it for a protected addon.
   # keda is protected: its CRDs belong to the release, so uninstalling it
   # deletes every ScaledObject, ScaledJob and TriggerAuthentication. Removing
-  # it needs `hydra cluster apply --allow-remove=keda`, by hand.
+  # it needs `hydra cluster apply --allow-remove=keda`, by hand. hydra records
+  # the protection on the live proxy as the label hydra.io/protected, and
+  # reads it from there when an addon is removed.
   addons:
     - name: keda
       repoURL: https://kedacore.github.io/charts
