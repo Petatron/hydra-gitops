@@ -1,8 +1,8 @@
 # ############################################################################
 # APPLIED TO THE MANAGEMENT CLUSTER, NOT TO hydra-wl0.
 #
-# Nothing in this directory is synced by Argo CD; see cluster-autoscaler-rbac.yaml
-# for why. Apply by hand, after the out-of-band steps below:
+# Nothing in this directory is synced by Argo CD: no Argo CD manages the
+# management cluster (AGENTS.md, rule 2). Apply by hand, after the out-of-band steps below:
 #
 #   kubectl --context <management> apply -f etcd-backup.yaml
 # ############################################################################
