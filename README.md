@@ -53,8 +53,7 @@ clusters/hydra-wl0/
 ├── apps/                          # The storage Application (Cilium, KEDA and
 │                                  # the Cluster Autoscaler are hydra's)
 └── management-cluster/            # Apply manually to management; never via Argo
-                                   # (etcd backups, alerting; the old autoscaler
-                                   # RBAC until it is removed)
+                                   # (etcd backups, alerting)
 ```
 
 ## Bootstrap and manual prerequisites
