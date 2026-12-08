@@ -18,8 +18,17 @@ metadata:
 spec:
   kubernetesVersion: v1.35.3
   storagePool: k8s-workers
+  # The pre-baked node image (PET-77): containerd, kubelet, kubeadm, kubectl
+  # 1.35.3 (held) and qemu-guest-agent are installed, so a node boots with no
+  # package mirror. Built and published by the hydra repo (images/node,
+  # release node-image/v1.35.3-1) and uploaded to k8s-workers by hand. Changing
+  # it rolls every control-plane machine, one at a time.
+  # Keep ubuntu-24.04-server-cloudimg-amd64.img in the pool while any machine
+  # booted from it remains: its disk is a copy-on-write overlay on that volume.
+  # A Kubernetes upgrade needs a new image built for that version first.
   image:
-    name: ubuntu-24.04-server-cloudimg-amd64.img
+    name: hydra-node-ubuntu-24.04-k8s-v1.35.3-1-amd64.qcow2
+    bootstrap: prebaked
   network:
     controlPlaneEndpoint: 192.168.15.11
     bridges: [br0]
