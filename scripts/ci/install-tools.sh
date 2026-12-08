@@ -41,8 +41,11 @@ download 'https://github.com/rhysd/actionlint/releases/download/v1.7.12' \
 # adds keda to the addon catalogue (PET-95); v0.12.0 declares any Helm chart
 # in full in spec.addons, protected by the hydra.io/protected label (PET-109);
 # v0.13.0 runs each cluster's Cluster Autoscaler on the management cluster
-# (spec.autoscaler: hydra) and adds scaleDown: false pools (PET-110).
-# The hydra-* lines in tool-checksums.txt are v0.13.0's.
+# (spec.autoscaler: hydra) and adds scaleDown: false pools (PET-110);
+# v0.13.2 renders the same objects as v0.13.0: it adds the Homebrew tap
+# (v0.13.1, PET-111) and restates the control-plane MHC timeout comment
+# against measured boot times (PET-77).
+# The hydra-* lines in tool-checksums.txt are v0.13.2's.
 download_binary() {
   local base="$1" asset="$2" binary="$3"
   curl --fail --silent --show-error --location --retry 3 "$base/$asset" -o "$asset"
@@ -51,5 +54,5 @@ download_binary() {
   shasum -a 256 -c selected-checksum
   install -m 0755 "$asset" "$dest/$binary"
 }
-download_binary 'https://github.com/Petatron/hydra/releases/download/v0.13.0' \
+download_binary 'https://github.com/Petatron/hydra/releases/download/v0.13.2' \
   "hydra-$os-$arch" hydra
