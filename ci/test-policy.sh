@@ -180,6 +180,8 @@ check deny  "HydraCluster hydra-wl0 on another credentials Secret" -- $K $SA pat
 echo "== PET-107: the control-plane address is hydra.yaml's"
 check allow "HydraCluster hydra-wl0 re-applied on its address" -- bash -c "echo '$(obj $HMTV HydraCluster hydra-wl0 "$wl" "$wl0hc")' | $K $SA apply --server-side --field-manager=hydra-hydra-wl0 -f -"
 check deny  "HydraCluster hydra-wl0 moved to 192.168.15.99" -- $K $SA patch hydraclusters hydra-wl0 --type merge -p '{"spec":{"controlPlaneEndpoint":{"host":"192.168.15.99"}}}'
+check deny  "HydraCluster hydra-wl0 without its address (the provider would choose one)" -- $K $SA patch hydraclusters hydra-wl0 --type json -p '[{"op":"remove","path":"/spec/controlPlaneEndpoint"}]'
+check deny  "Cluster hydra-wl0 without its controlPlaneRef" -- $K $SA patch clusters.cluster.x-k8s.io hydra-wl0 --type json -p '[{"op":"remove","path":"/spec/controlPlaneRef"}]'
 echo "== PET-107: Namespaces are applied, not changed"
 check allow "SSA of the bare Namespace default" -- bash -c "echo '{\"apiVersion\":\"v1\",\"kind\":\"Namespace\",\"metadata\":{\"name\":\"default\"}}' | kubectl --context kind-$NAME $SA apply --server-side --field-manager=hydra-hydra-wl0 -f -"
 check deny  "label Namespace default privileged" -- kubectl --context kind-$NAME $SA label namespace default pod-security.kubernetes.io/enforce=privileged
