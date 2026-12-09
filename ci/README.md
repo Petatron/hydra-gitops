@@ -83,6 +83,19 @@ Cluster API objects in `default`, and RBAC cannot narrow that.
   own non-empty `hydra.io/cluster` label. A proxy can't install a chart into hydra-mgmt.
 - **A mistaken `controlPlaneEndpoint.host` equal to hydra-mgmt's address is refused.** This
   catches a mistake, not someone holding the token (see below).
+- **Only the clusters rendered here, as hydra writes them** (hydra v0.14.0, PET-107). Every
+  Cluster API object CI writes must carry a `hydra.io/cluster` label naming a cluster rendered
+  here and be named `<cluster>` or `<cluster>-*`. It must be in the API version hydra writes. A
+  Cluster and HydraCluster are named exactly `<cluster>`, the control plane `<cluster>-cp`, and
+  the Cluster points at exactly those. References, owners, `spec.clusterName` and the
+  `cluster-name` label stay inside the object's own cluster, on delete too.
+- **No Secret but the rendered ones.** Fields hydra never renders that would have a controller
+  read a Secret are refused (bootstrap `dataSecretName`, kubeadm `contentFrom` / `passwdFrom`,
+  remediation templates, topology, addon credentials), and a HydraCluster may name only its own
+  hypervisor credentials Secret.
+- **Each cluster keeps the address its hydra.yaml gives.** A HydraCluster with a fixed address
+  must carry it, and a managed network may not hold hydra-mgmt's address.
+- **Namespaces are applied, not changed:** no label, annotation, finalizer, owner or spec change.
 - **What it can never do:**
   - delete a Cluster, control plane, MachineDeployment or health check;
   - read any Secret but the named ones (never hydra-mgmt's own kubeconfig);
@@ -90,7 +103,7 @@ Cluster API objects in `default`, and RBAC cannot narrow that.
 - **The hypervisor client key.** It can read `hydra-wl0-libvirt-pki`, because apply checks the
   hypervisor credentials with a full read.
 
-`bash ci/test-policy.sh` tests all of this in a throwaway kind cluster, in 32 cases. Run it after
+`bash ci/test-policy.sh` tests all of this in a throwaway kind cluster, in 52 cases. Run it after
 any change to `ci/hydra-mgmt-access.yaml`, which happens whenever it is re-rendered. The cases:
 - dry runs against hydra-mgmt pass;
 - real writes to hydra-mgmt are refused, including unlabelled older objects and a new
@@ -100,6 +113,9 @@ any change to `ci/hydra-mgmt-access.yaml`, which happens whenever it is re-rende
   claiming hydra-mgmt's address;
 - a proxy of another shape (one that selects hydra-mgmt, say) can't be deleted or re-pointed,
   which would uninstall its chart; a wl0 proxy as hydra renders it can be pruned;
+- PET-107: unlisted, mislabelled, generateName and older-version writes, references, owners and
+  `clusterName` into another cluster, Secret-reading fields, a moved or dropped address, and
+  Namespace label or annotation changes are refused, while hydra's own re-apply and prune pass;
 - RBAC still blocks deletes and Secrets;
 - a person is unaffected.
 
@@ -112,7 +128,8 @@ there, an attacker could:
   checked).
 
 Separating the management cluster's network and hypervisor credentials closes that; a policy
-can't. The token can also patch the `default` Namespace's labels, which apply needs.
+can't. Since hydra v0.14.0 the token can no longer change the `default` Namespace's labels;
+apply only re-applies the bare Namespace.
 
 ## Setup (once)
 
