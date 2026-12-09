@@ -28,6 +28,11 @@ spec:
     served: true
     storage: true
     schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
+  # Served, as Cluster API serves it; CI may not write it (PET-107).
+  - name: v1beta1
+    served: true
+    storage: false
+    schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
 ---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
@@ -76,7 +81,7 @@ spec:
   scope: Namespaced
   names: {plural: hydramachinetemplates, singular: hydramachinetemplate, kind: HydraMachineTemplate, listKind: HydraMachineTemplateList}
   versions:
-  - name: v1beta1
+  - name: v1alpha1
     served: true
     storage: true
     schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
@@ -102,7 +107,7 @@ spec:
   scope: Namespaced
   names: {plural: hydraclusters, singular: hydracluster, kind: HydraCluster, listKind: HydraClusterList}
   versions:
-  - name: v1beta1
+  - name: v1alpha1
     served: true
     storage: true
     schema: {openAPIV3Schema: {type: object, x-kubernetes-preserve-unknown-fields: true}}
@@ -121,8 +126,10 @@ check() { # expect desc -- command...
   if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "ok    $want  $desc"; else fail=$((fail+1)); echo "FAIL  want $want got $got  $desc :: $(echo "$out" | tail -1)"; fi
 }
 C=cluster.x-k8s.io/v1beta2; KCPV=controlplane.cluster.x-k8s.io/v1beta2; KCTV=bootstrap.cluster.x-k8s.io/v1beta2
-HMTV=infrastructure.cluster.x-k8s.io/v1beta1; HCPV=addons.cluster.x-k8s.io/v1alpha1
+HMTV=infrastructure.cluster.x-k8s.io/v1alpha1; HCPV=addons.cluster.x-k8s.io/v1alpha1
 mg='{"hydra.io/cluster":"hydra-mgmt"}'; wl='{"hydra.io/cluster":"hydra-wl0"}'
+# hydra-wl0's HydraCluster as rendered: its address and credentials Secret.
+wl0hc='{"controlPlaneEndpoint":{"host":"192.168.15.10","port":6443},"hypervisor":{"credentialsSecretRef":{"name":"hydra-wl0-libvirt-pki"}}}'
 # Seed as admin: the objects that exist on hydra-mgmt today. Re-seeded for
 # each identity, since some cases create or delete objects.
 seed() {
@@ -130,6 +137,9 @@ seed() {
   for o in "$(obj $C Cluster hydra-mgmt "$mg" '{}')" "$(obj $KCPV KubeadmControlPlane hydra-mgmt-cp "$mg" '{"replicas":3}')" \
            "$(obj $HMTV HydraMachineTemplate hydra-mgmt-cp-pdh '{}' '{}')" "$(obj $HMTV HydraMachineTemplate hydra-wl0-md-0 '{}' '{}')" \
            "$(obj $KCPV KubeadmControlPlane hydra-wl0-cp "$wl" '{"replicas":3}')" \
+           "$(obj $C Cluster hydra-wl0 "$wl" '{"infrastructureRef":{"name":"hydra-wl0"},"controlPlaneRef":{"name":"hydra-wl0-cp"}}')" \
+           "$(obj $HMTV HydraCluster hydra-wl0 "$wl" "$wl0hc")" \
+           "$(obj $HMTV HydraMachineTemplate hydra-wl0-md-0-0123abcd "$wl" '{}')" \
            "$(obj $HCPV HelmChartProxy foreign-proxy "$wl" '{"clusterSelector":{"matchLabels":{"cni.hydra.io/cilium":"hydra-mgmt"}}}')" \
            "$(obj $HCPV HelmChartProxy hydra-wl0-old "$wl" '{"clusterSelector":{"matchLabels":{"hydra.io/cluster":"hydra-wl0"}}}')"; do
     # A seed that failed would turn later "deny" cases into misses that pass.
@@ -150,8 +160,30 @@ check deny  "create MD 'evil' joining hydra-mgmt by spec.clusterName" -- bash -c
 check deny  "create KCT 'evil' with CAPI cluster-name=hydra-mgmt" -- bash -c "echo '$(obj $KCTV KubeadmConfigTemplate evil '{"cluster.x-k8s.io/cluster-name":"hydra-mgmt"}' '{}')' | $K $SA create -f -"
 echo "== workload clusters: CI deploys them"
 check allow "patch KCP hydra-wl0-cp" -- $K $SA patch kubeadmcontrolplanes hydra-wl0-cp --type merge -p '{"spec":{"replicas":5}}'
-check allow "create Cluster hydra-wl1" -- bash -c "echo '$(obj $C Cluster hydra-wl1 '{"hydra.io/cluster":"hydra-wl1"}' '{}')' | $K $SA create -f -"
-check allow "delete unused wl0 template (apply prunes)" -- $K $SA delete hydramachinetemplates hydra-wl0-md-0
+check allow "SSA Cluster hydra-wl0 as rendered" -- bash -c "echo '$(obj $C Cluster hydra-wl0 "$wl" '{"infrastructureRef":{"name":"hydra-wl0"},"controlPlaneRef":{"name":"hydra-wl0-cp"}}')' | $K $SA apply --server-side --field-manager=hydra-hydra-wl0 -f -"
+check allow "delete a superseded wl0 template (apply prunes)" -- $K $SA delete hydramachinetemplates hydra-wl0-md-0-0123abcd
+echo "== PET-107: only clusters rendered here, by label and name"
+check deny  "create Cluster hydra-wl1 (not rendered here)" -- bash -c "echo '$(obj $C Cluster hydra-wl1 '{"hydra.io/cluster":"hydra-wl1"}' '{}')' | $K $SA create -f -"
+check deny  "create Cluster evil labelled hydra-wl0" -- bash -c "echo '$(obj $C Cluster evil "$wl" '{}')' | $K $SA create -f -"
+check deny  "delete unlabelled leftover hydra-wl0-md-0" -- $K $SA delete hydramachinetemplates hydra-wl0-md-0
+check deny  "create with generateName" -- bash -c "echo '{\"apiVersion\":\"$C\",\"kind\":\"Cluster\",\"metadata\":{\"generateName\":\"hydra-wl0-\",\"namespace\":\"default\",\"labels\":$wl},\"spec\":{}}' | $K $SA create -f -"
+check deny  "create Cluster in v1beta1" -- bash -c "echo '$(obj cluster.x-k8s.io/v1beta1 Cluster hydra-wl0-v "$wl" '{}')' | $K $SA create -f -"
+echo "== PET-107: references stay in the cluster; no Secret but the rendered one"
+check deny  "Cluster hydra-wl0 controlPlaneRef to hydra-mgmt-cp" -- $K $SA patch clusters.cluster.x-k8s.io hydra-wl0 --type merge -p '{"spec":{"controlPlaneRef":{"name":"hydra-mgmt-cp"}}}'
+check deny  "MD bootstrap data from hydra-mgmt-kubeconfig" -- bash -c "echo '$(obj $C MachineDeployment hydra-wl0-x "$wl" '{"template":{"spec":{"bootstrap":{"dataSecretName":"hydra-mgmt-kubeconfig"}}}}')' | $K $SA create -f -"
+check deny  "KCP hydra-wl0-cp file from a Secret" -- $K $SA patch kubeadmcontrolplanes hydra-wl0-cp --type merge -p '{"spec":{"kubeadmConfigSpec":{"files":[{"path":"/x","contentFrom":{"secret":{"name":"hydra-mgmt-ca","key":"tls.key"}}}]}}}'
+check deny  "KCP hydra-wl0-cp owned by Cluster hydra-mgmt" -- $K $SA patch kubeadmcontrolplanes hydra-wl0-cp --type merge -p '{"metadata":{"ownerReferences":[{"apiVersion":"cluster.x-k8s.io/v1beta2","kind":"Cluster","name":"hydra-mgmt","uid":"00000000-0000-0000-0000-000000000000"}]}}'
+check deny  "create Cluster hydra-wl0-b (a Cluster is named only its cluster)" -- bash -c "echo '$(obj $C Cluster hydra-wl0-b "$wl" '{}')' | $K $SA create -f -"
+check deny  "MD hydra-wl0-x for another cluster by clusterName" -- bash -c "echo '$(obj $C MachineDeployment hydra-wl0-x "$wl" '{"clusterName":"hydra-wl1"}')' | $K $SA create -f -"
+check deny  "HydraCluster hydra-wl0 managed network holding 192.168.15.11" -- $K $SA patch hydraclusters hydra-wl0 --type merge -p '{"spec":{"managedNetwork":{"subnet":"192.168.15.8/29"}}}'
+check deny  "HydraCluster hydra-wl0 on another credentials Secret" -- $K $SA patch hydraclusters hydra-wl0 --type merge -p '{"spec":{"hypervisor":{"credentialsSecretRef":{"name":"hydra-mgmt-libvirt-pki"}}}}'
+echo "== PET-107: the control-plane address is hydra.yaml's"
+check allow "HydraCluster hydra-wl0 re-applied on its address" -- bash -c "echo '$(obj $HMTV HydraCluster hydra-wl0 "$wl" "$wl0hc")' | $K $SA apply --server-side --field-manager=hydra-hydra-wl0 -f -"
+check deny  "HydraCluster hydra-wl0 moved to 192.168.15.99" -- $K $SA patch hydraclusters hydra-wl0 --type merge -p '{"spec":{"controlPlaneEndpoint":{"host":"192.168.15.99"}}}'
+echo "== PET-107: Namespaces are applied, not changed"
+check allow "SSA of the bare Namespace default" -- bash -c "echo '{\"apiVersion\":\"v1\",\"kind\":\"Namespace\",\"metadata\":{\"name\":\"default\"}}' | kubectl --context kind-$NAME $SA apply --server-side --field-manager=hydra-hydra-wl0 -f -"
+check deny  "label Namespace default privileged" -- kubectl --context kind-$NAME $SA label namespace default pod-security.kubernetes.io/enforce=privileged
+check deny  "annotate Namespace default" -- kubectl --context kind-$NAME $SA annotate namespace default hydra.io/x=y
 echo "== addon proxies select only their own cluster"
 check allow "HCP hydra-wl0-cilium as hydra renders it" -- bash -c "echo '$(obj $HCPV HelmChartProxy hydra-wl0-cilium "$wl" '{"clusterSelector":{"matchLabels":{"cni.hydra.io/cilium":"hydra-wl0"}}}')' | $K $SA create -f -"
 check deny  "HCP labelled wl0 selecting hydra-mgmt" -- bash -c "echo '$(obj $HCPV HelmChartProxy x1 "$wl" '{"clusterSelector":{"matchLabels":{"hydra.io/cluster":"hydra-mgmt"}}}')' | $K $SA create -f -"
@@ -167,11 +199,11 @@ check deny  "re-point an admin-made HCP away from hydra-mgmt" -- $K $SA patch he
 check allow "delete a wl0 HCP as hydra renders it (prune)" -- $K $SA delete helmchartproxies hydra-wl0-old
 check deny  "HCP with two allowed keys" -- bash -c "echo '$(obj $HCPV HelmChartProxy x8 "$wl" '{"clusterSelector":{"matchLabels":{"hydra.io/cluster":"hydra-wl0","cni.hydra.io/cilium":"hydra-wl0"}}}')' | $K $SA create -f -"
 echo "== no cluster may take hydra-mgmt's control-plane address"
-check deny  "new HydraCluster claiming 192.168.15.11" -- bash -c "echo '$(obj infrastructure.cluster.x-k8s.io/v1beta1 HydraCluster hydra-wl9 '{"hydra.io/cluster":"hydra-wl9"}' '{"controlPlaneEndpoint":{"host":"192.168.15.11","port":6443}}')' | $K $SA create -f -"
-check allow "dry-run of the same (plan sees it, apply cannot)" -- bash -c "echo '$(obj infrastructure.cluster.x-k8s.io/v1beta1 HydraCluster hydra-wl9 '{"hydra.io/cluster":"hydra-wl9"}' '{"controlPlaneEndpoint":{"host":"192.168.15.11","port":6443}}')' | $K $SA create --dry-run=server -f -"
-check allow "new HydraCluster on its own address" -- bash -c "echo '$(obj infrastructure.cluster.x-k8s.io/v1beta1 HydraCluster hydra-wl8 '{"hydra.io/cluster":"hydra-wl8"}' '{"controlPlaneEndpoint":{"host":"192.168.15.12","port":6443}}')' | $K $SA create -f -"
+check deny  "new HydraCluster claiming 192.168.15.11" -- bash -c "echo '$(obj $HMTV HydraCluster hydra-wl9 '{"hydra.io/cluster":"hydra-wl9"}' '{"controlPlaneEndpoint":{"host":"192.168.15.11","port":6443}}')' | $K $SA create -f -"
+check allow "dry-run of the same (plan sees it, apply cannot)" -- bash -c "echo '$(obj $HMTV HydraCluster hydra-wl9 '{"hydra.io/cluster":"hydra-wl9"}' '{"controlPlaneEndpoint":{"host":"192.168.15.11","port":6443}}')' | $K $SA create --dry-run=server -f -"
+check deny  "new HydraCluster on its own address, not rendered here" -- bash -c "echo '$(obj $HMTV HydraCluster hydra-wl8 '{"hydra.io/cluster":"hydra-wl8"}' '{"controlPlaneEndpoint":{"host":"192.168.15.12","port":6443}}')' | $K $SA create -f -"
 echo "== RBAC still bounds it"
-check deny  "delete Cluster hydra-wl1 (no delete on Clusters)" -- $K $SA delete clusters.cluster.x-k8s.io hydra-wl1
+check deny  "delete Cluster hydra-wl0 (no delete on Clusters)" -- $K $SA delete clusters.cluster.x-k8s.io hydra-wl0
 check deny  "read Secret hydra-mgmt-kubeconfig" -- $K $SA get secret hydra-mgmt-kubeconfig
 check deny  "edit the guard policy itself" -- kubectl --context kind-$NAME $SA delete validatingadmissionpolicy hydra-ci-guard
 echo "== a person is not affected"
