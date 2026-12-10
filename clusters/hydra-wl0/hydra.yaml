@@ -85,7 +85,7 @@ spec:
         hydra.petatron.io/class: 4c8g
       autoscaling:
         min: 0
-        max: 5
+        max: 4
   # Platform addons, each a Helm chart declared in full, installed and kept in
   # step by Cluster API Add-on Provider Helm on hydra-mgmt (ADR-002 as amended
   # by PET-108). Adding, upgrading or removing one is applied by CI on merge.
