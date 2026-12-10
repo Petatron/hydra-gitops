@@ -83,6 +83,19 @@ Cluster API objects in `default`, and RBAC cannot narrow that.
   own non-empty `hydra.io/cluster` label. A proxy can't install a chart into hydra-mgmt.
 - **A mistaken `controlPlaneEndpoint.host` equal to hydra-mgmt's address is refused.** This
   catches a mistake, not someone holding the token (see below).
+- **Only the clusters rendered here, as hydra writes them** (hydra v0.14.0, PET-107). Every
+  Cluster API object CI writes must carry a `hydra.io/cluster` label naming a cluster rendered
+  here and be named `<cluster>` or `<cluster>-*`. It must be in the API version hydra writes. A
+  Cluster and HydraCluster are named exactly `<cluster>`, the control plane `<cluster>-cp`, and
+  the Cluster points at exactly those. References, owners, `spec.clusterName` and the
+  `cluster-name` label stay inside the object's own cluster, on delete too.
+- **No Secret but the rendered ones.** Fields hydra never renders that would have a controller
+  read a Secret are refused (bootstrap `dataSecretName`, kubeadm `contentFrom` / `passwdFrom`,
+  remediation templates, topology, addon credentials), and a HydraCluster may name only its own
+  hypervisor credentials Secret.
+- **Each cluster keeps the address its hydra.yaml gives.** A HydraCluster with a fixed address
+  must carry it, and a managed network may not hold hydra-mgmt's address.
+- **Namespaces are applied, not changed:** no label, annotation, finalizer, owner or spec change.
 - **What it can never do:**
   - delete a Cluster, control plane, MachineDeployment or health check;
   - read any Secret but the named ones (never hydra-mgmt's own kubeconfig);
@@ -90,7 +103,7 @@ Cluster API objects in `default`, and RBAC cannot narrow that.
 - **The hypervisor client key.** It can read `hydra-wl0-libvirt-pki`, because apply checks the
   hypervisor credentials with a full read.
 
-`bash ci/test-policy.sh` tests all of this in a throwaway kind cluster, in 32 cases. Run it after
+`bash ci/test-policy.sh` tests all of this in a throwaway kind cluster, in 56 cases. Run it after
 any change to `ci/hydra-mgmt-access.yaml`, which happens whenever it is re-rendered. The cases:
 - dry runs against hydra-mgmt pass;
 - real writes to hydra-mgmt are refused, including unlabelled older objects and a new
@@ -100,6 +113,13 @@ any change to `ci/hydra-mgmt-access.yaml`, which happens whenever it is re-rende
   claiming hydra-mgmt's address;
 - a proxy of another shape (one that selects hydra-mgmt, say) can't be deleted or re-pointed,
   which would uninstall its chart; a wl0 proxy as hydra renders it can be pruned;
+- PET-107: unlisted, mislabelled and older-version writes, references, owners and `clusterName`
+  into another cluster, Secret-reading fields, a moved or dropped address, and Namespace label or
+  annotation changes are refused, while hydra's own re-apply and prune pass. Each refusal must
+  carry the message of the rule the case is about, so a case another rule happens to refuse fails
+  instead of passing. The API server names a `generateName` object before admission, so a Cluster
+  made that way is refused (it is not named exactly `hydra-wl0`), while a template lands under
+  `hydra-wl0-` like any other of wl0's;
 - RBAC still blocks deletes and Secrets;
 - a person is unaffected.
 
@@ -112,7 +132,8 @@ there, an attacker could:
   checked).
 
 Separating the management cluster's network and hypervisor credentials closes that; a policy
-can't. The token can also patch the `default` Namespace's labels, which apply needs.
+can't. Since hydra v0.14.0 the token can no longer change the `default` Namespace's labels;
+apply only re-applies the bare Namespace.
 
 ## Setup (once)
 
@@ -212,7 +233,7 @@ does not review it:
 | Two PRs for **one cluster** merged close together | The cluster is checked against the newer PR's plan. If that plan predates the first apply, it no longer matches and the cluster is blocked. Open a follow-up PR, or apply by hand |
 | An apply **failed** | The run has hydra's output. Fix the cause, then apply by hand or open a follow-up PR. A plan is attempted at most once (`hydra/apply/<cluster>` on the PR's head), so re-running the run does not retry it; that is intended. Applying by hand is always safe to repeat |
 | A change was **rolled back by hand** | Later runs block the cluster instead of re-applying the old PR's plan: it was applied once already. Merge a revert to make `main` match, or apply by hand |
-| **Add a cluster** | In one PR, add `clusters/<name>/hydra.yaml` and re-render `ci/hydra-mgmt-access.yaml` with setup step 2's `render` line. Its `-f` list is built from every `clusters/*/hydra.yaml`, so the new file is included; validation fails until you do, and prints the command. The PR touches `ci/`, so merging it applies nothing. After merging, run setup step 2's `init` line from `main` (same `-f` set) to apply the new Secret names. Then open a follow-up PR, or apply by hand, to deploy the cluster |
+| **Add a cluster** | In one PR, add `clusters/<name>/hydra.yaml` and re-render `ci/hydra-mgmt-access.yaml` with setup step 2's `render` line. Its `-f` list is built from every `clusters/*/hydra.yaml`, so the new file is included; validation fails until you do, and prints the command. The PR touches `ci/`, so merging it applies nothing. After merging, run setup step 2's `init` line from `main` (same `-f` set) to apply the new access: the cluster's Secret names, and its entry in `hydra-ci-guard` (listed clusters, endpoints and credentials Secrets), without which the guard refuses every write to it. Then open a follow-up PR, or apply by hand, to deploy the cluster |
 | **Move hydra-mgmt's control-plane address** (or rotate its cluster CA) | The policy's protected address, and the server in `ci/hydra-mgmt.kubeconfig`, come from `clusters/hydra-mgmt/hydra.yaml`. Re-render `ci/hydra-mgmt-access.yaml` in the same PR (validation fails until you do, and refuses a kubeconfig whose server is not the new address). After hydra-mgmt is applied, run `hydra ci init` and commit the `ci/hydra-mgmt.kubeconfig` it writes; the workflow reads no secret. Until then, a workload cluster could claim the new address, and CI cannot reach hydra-mgmt |
 | A **machinery** PR merged while `hydra.yaml` PRs were open | Their plans are no longer applied (they were made by the old code). Push to each, or close and reopen it, to plan again |
 | A PR changes a **workload** cluster's **Cilium** (hydra-wl0: `ciliumVersion` or its values) | **Merge as usual, then verify by hand.** This is the standing procedure (PET-105), not a stopgap: the runner reaches only the management API, never a workload cluster's. Since hydra v0.7.0 (PET-103), an apply that changes the CNI waits for Cilium's agents and operator to roll out, read through the workload cluster's own API. So the merge's CI apply **does apply the change**, and then fails with `cannot verify the CNI's rollout`; that failure is expected. It comes once the cluster is Available and Cluster API Add-on Provider Helm reports the release applied, and the workload API has stayed unreadable for two more minutes. It also sets `hydra.io/cni-rollout-pending` on the cluster's Cilium HelmChartProxy, on the management cluster. **While that annotation is there, every later apply of that cluster fails the same way, CI or not, even one that does not touch Cilium.** Then, from a host that routes to that cluster's API (not through `--bastion`, whose tunnel reaches only the management API), run `hydra cluster apply -f clusters/<cluster>/hydra.yaml --management-kubeconfig <management kubeconfig>` with the pinned hydra. It waits for the rollout, and removes the annotation once it sees the rollout complete; `hydra cluster status` from there shows progress. Only if the rollout was checked another way, remove the annotation by hand on the management cluster: `kubectl --kubeconfig <management kubeconfig> -n default annotate helmchartproxy <cluster>-cilium hydra.io/cni-rollout-pending-`. **A hydra pin bump can start this too:** when the new hydra renders different Cilium values (hydra#38 adds `rollOutCiliumPods`), the first apply of each cluster after the bump changes the CNI, even with no `hydra.yaml` change. An apply that does not change the CNI, of a cluster with no annotation, reports "CNI ready (rollout unverified)" and succeeds |

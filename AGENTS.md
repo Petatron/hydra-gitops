@@ -90,7 +90,7 @@ A merge that changes a workload cluster's hydra.yaml therefore changes that clus
 Read the plan comment before merging.
 
 `validate.py` checks hydra.yaml by rendering it with the `hydra` binary that `install-tools.sh`
-pins (v0.13.2), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
+pins (v0.14.0), not with kubeconform. It also checks that `ci/hydra-mgmt-access.yaml` equals
 `hydra ci render` of every `clusters/*/hydra.yaml` (PET-104), with each user in
 `ci/hydra-mgmt-users`; re-render it when a cluster is added or hydra-mgmt's address moves. CI holds
 no stored credential (PET-106): it authenticates with each job's OIDC token through the committed
